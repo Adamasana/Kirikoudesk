@@ -13,6 +13,7 @@ import '../repositories/commande_repository.dart';
 import '../repositories/produit_repository.dart';
 import '../repositories/sous_produit_repository.dart';
 import '../repositories/stock_repository.dart';
+import '../services/impression_facture_service.dart';
 import '../theme/couleurs.dart';
 
 class DetailCommandePage extends StatefulWidget {
@@ -64,6 +65,7 @@ class _DetailCommandePageState
 
   bool _chargement = true;
   bool _operationEnCours = false;
+  bool _impressionEnCours = false;
 
   String? _erreur;
 
@@ -862,14 +864,96 @@ class _DetailCommandePageState
   // FACTURE
   // ============================================================
 
-  void _ouvrirFacture() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'La génération de la facture sera disponible prochainement.',
-        ),
-      ),
-    );
+  Future<void> _ouvrirFacture() async {
+    if (_operationEnCours ||
+        _impressionEnCours ||
+        _chargement) {
+      return;
+    }
+
+    if (_shops.isEmpty) {
+      _afficherErreur(
+        'Impossible d’imprimer une facture sans produit.',
+      );
+      return;
+    }
+
+    setState(() {
+      _impressionEnCours = true;
+    });
+
+    try {
+      final commandeId = widget.commande.id;
+
+      if (commandeId == null) {
+        throw Exception(
+          'La commande ne possède pas d’identifiant local.',
+        );
+      }
+
+      // Recharger la commande depuis SQLite pour utiliser les
+      // dernières informations enregistrées avant l’impression.
+      final commandeAImprimer =
+          await _commandeRepository.obtenirParId(commandeId);
+
+      if (commandeAImprimer == null) {
+        throw Exception(
+          'Impossible de récupérer les informations actualisées de la commande.',
+        );
+      }
+
+      final session = await Session.fromPreferences();
+
+      if (session == null) {
+        throw Exception(
+          'La session utilisateur est introuvable.',
+        );
+      }
+
+      final lignes = _shops.map((shop) {
+        return LigneFactureImpression(
+          designation: _obtenirNomProduit(shop),
+          couleur: shop.couleur,
+          pointure: shop.pointure,
+          quantite: shop.quantite,
+          montant: shop.montant,
+        );
+      }).toList();
+
+      final resultat = await ImpressionFactureService.imprimer(
+        session: session,
+        commande: commandeAImprimer,
+        lignes: lignes,
+        montant: _montant,
+        remise: _remise,
+        livraison: _livraison,
+        total: _total,
+      );
+
+      if (!mounted) return;
+
+      if (resultat) {
+        _afficherSucces(
+          'Facture envoyée à l’imprimante.',
+        );
+      } else {
+        _afficherErreur(
+          'L’impression n’a pas été confirmée par Windows.',
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      _afficherErreur(
+        e.toString().replaceFirst('Exception: ', ''),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _impressionEnCours = false;
+        });
+      }
+    }
   }
 
   // ============================================================
@@ -2494,18 +2578,17 @@ class _DetailCommandePageState
                 child:
                     ElevatedButton.icon(
                   onPressed:
-                      _operationEnCours
+                      (_operationEnCours || _impressionEnCours)
                           ? null
                           : _ouvrirFacture,
-                  icon:
-                      const Icon(
-                    Icons
-                        .receipt_long_outlined,
+                  icon: Icon(
+                    _impressionEnCours
+                        ? Icons.hourglass_top_rounded
+                        : Icons.print_outlined,
                     size: 17,
                   ),
-                  label:
-                      const Text(
-                    'Facture',
+                  label: Text(
+                    _impressionEnCours ? 'Impression...' : 'Imprimer',
                   ),
                   style:
                       ElevatedButton
@@ -2519,7 +2602,7 @@ class _DetailCommandePageState
                     minimumSize:
                         const Size(
                       0,
-                      42,
+                      48,
                     ),
                     shape:
                         RoundedRectangleBorder(
@@ -2564,7 +2647,7 @@ class _DetailCommandePageState
                     minimumSize:
                         const Size(
                       0,
-                      42,
+                      48,
                     ),
                     shape:
                         RoundedRectangleBorder(

@@ -31,6 +31,7 @@ class Session {
   final int? pointVenteId;
   final String ville;
   final String quartier;
+  final String pointVenteTelephone;
 
   const Session({
     required this.userId,
@@ -52,6 +53,7 @@ class Session {
     required this.pointVenteId,
     required this.ville,
     required this.quartier,
+    this.pointVenteTelephone = '',
   });
 
   /// Construit une session à partir de la réponse Django.
@@ -115,6 +117,8 @@ class Session {
           pointVente['ville']?.toString() ?? '',
       quartier:
           pointVente['quartier']?.toString() ?? '',
+      pointVenteTelephone:
+        pointVente['telephone']?.toString() ?? '',
     );
   }
 
@@ -236,6 +240,9 @@ class Session {
                 'auth_quartier',
               ) ??
               '',
+      
+      pointVenteTelephone:
+        preferences.getString('auth_point_vente_telephone') ?? '',
     );
   }
 
@@ -350,6 +357,11 @@ class Session {
     await preferences.setString(
       'auth_quartier',
       quartier,
+    );
+
+    await preferences.setString(
+      'auth_point_vente_telephone',
+      pointVenteTelephone,
     );
   }
 

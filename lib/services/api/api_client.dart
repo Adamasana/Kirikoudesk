@@ -26,7 +26,7 @@ class ApiClient {
 
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://test.kirikoubf.fondationaic.org/api/desktop',
+    defaultValue: 'http://127.0.0.1:8000/api/desktop',
   );
 
   final http.Client _client;

@@ -42,6 +42,11 @@ dependencies:
   path_provider: ^2.1.5
   file_picker: ^11.0.3
 
+  pdf: ^3.12.0
+  printing: ^5.14.3
+  image: 4.10.0
+
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -105,6 +110,11 @@ flutter:
           weight: 600
         - asset: assets/fonts/Inter-Bold.otf
           weight: 700
+        - asset: assets/fonts/arial.ttf
+          weight: 300
+        - asset: assets/fonts/arialbd.ttf
+          weight: 700
+
 
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
