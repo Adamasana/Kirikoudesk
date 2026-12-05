@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
 
 import '../api/api_client.dart';
 import '../../repositories/synchronisation_incrementale_repository.dart';
@@ -24,9 +28,9 @@ class SynchronisationIncrementaleService {
   SynchronisationIncrementaleService({
     ApiClient? apiClient,
     SynchronisationIncrementaleRepository? repository,
-  })  : _apiClient = apiClient ?? ApiClient(),
-        _repository = repository ??
-            const SynchronisationIncrementaleRepository();
+  }) : _apiClient = apiClient ?? ApiClient(),
+       _repository =
+           repository ?? const SynchronisationIncrementaleRepository();
 
   // ============================================================
   // SYNCHRONISATION COMPLETE
@@ -61,14 +65,11 @@ class SynchronisationIncrementaleService {
       // 1. INITIALISER LES CURSEURS
       // --------------------------------------------------------
 
-      final curseurs =
-          await _repository.initialiserCurseurs();
+      final curseurs = await _repository.initialiserCurseurs();
 
-      final dernierProduitId =
-          curseurs['dernier_produit_id']!;
+      final dernierProduitId = curseurs['dernier_produit_id']!;
 
-      final dernierSousProduitId =
-          curseurs['dernier_sous_produit_id']!;
+      final dernierSousProduitId = curseurs['dernier_sous_produit_id']!;
 
       int nombreProduits = 0;
       int nombreSousProduits = 0;
@@ -78,20 +79,13 @@ class SynchronisationIncrementaleService {
       // 2. RECUPERER LES NOUVEAUX PRODUITS
       // --------------------------------------------------------
 
-      final reponseProduits =
-          await _apiClient.obtenirNouveauxProduits(
-        dernierId: dernierProduitId,
+      final reponseProduits = await _avecReprises(
+        () => _apiClient.obtenirNouveauxProduits(dernierId: dernierProduitId),
       );
 
-      _verifierReponse(
-        reponseProduits,
-        'Récupération des nouveaux produits',
-      );
+      _verifierReponse(reponseProduits, 'Récupération des nouveaux produits');
 
-      final produits = _extraireListe(
-        reponseProduits,
-        'produits',
-      );
+      final produits = _extraireListe(reponseProduits, 'produits');
 
       final nouveauDernierProduitId = _extraireDernierId(
         reponseProduits,
@@ -115,9 +109,10 @@ class SynchronisationIncrementaleService {
       // 4. RECUPERER LES NOUVEAUX SOUS-PRODUITS ET STOCKS
       // --------------------------------------------------------
 
-      final reponseSousProduits =
-          await _apiClient.obtenirNouveauxSousProduits(
-        dernierId: dernierSousProduitId,
+      final reponseSousProduits = await _avecReprises(
+        () => _apiClient.obtenirNouveauxSousProduits(
+          dernierId: dernierSousProduitId,
+        ),
       );
 
       _verifierReponse(
@@ -125,18 +120,11 @@ class SynchronisationIncrementaleService {
         'Récupération des nouveaux sous-produits',
       );
 
-      final sousProduits = _extraireListe(
-        reponseSousProduits,
-        'sous_produits',
-      );
+      final sousProduits = _extraireListe(reponseSousProduits, 'sous_produits');
 
-      final stocks = _extraireListe(
-        reponseSousProduits,
-        'stocks',
-      );
+      final stocks = _extraireListe(reponseSousProduits, 'stocks');
 
-      final nouveauDernierSousProduitId =
-          _extraireDernierId(
+      final nouveauDernierSousProduitId = _extraireDernierId(
         reponseSousProduits,
         'dernier_id',
       );
@@ -178,19 +166,44 @@ class SynchronisationIncrementaleService {
   // VERIFIER LA REPONSE API
   // ============================================================
 
-  void _verifierReponse(
-    Map<String, dynamic> reponse,
-    String operation,
-  ) {
+  Future<Map<String, dynamic>> _avecReprises(
+    Future<Map<String, dynamic>> Function() operation,
+  ) async {
+    const delais = [Duration(milliseconds: 400), Duration(seconds: 1)];
+    for (var tentative = 0; ; tentative++) {
+      try {
+        return await operation().timeout(const Duration(seconds: 15));
+      } on ApiException catch (e) {
+        if (e.statusCode == 401 ||
+            e.statusCode < 500 ||
+            tentative >= delais.length) {
+          rethrow;
+        }
+      } on TimeoutException {
+        if (tentative >= delais.length) {
+          rethrow;
+        }
+      } on SocketException {
+        if (tentative >= delais.length) {
+          rethrow;
+        }
+      } on http.ClientException {
+        if (tentative >= delais.length) {
+          rethrow;
+        }
+      }
+      await Future<void>.delayed(delais[tentative]);
+    }
+  }
+
+  void _verifierReponse(Map<String, dynamic> reponse, String operation) {
     if (reponse['success'] != true) {
       final message =
           reponse['message'] ??
           reponse['error'] ??
           'Réponse invalide du serveur.';
 
-      throw FormatException(
-        '$operation : $message',
-      );
+      throw FormatException('$operation : $message');
     }
   }
 
@@ -198,10 +211,7 @@ class SynchronisationIncrementaleService {
   // EXTRAIRE UNE LISTE JSON
   // ============================================================
 
-  List<dynamic> _extraireListe(
-    Map<String, dynamic> reponse,
-    String cle,
-  ) {
+  List<dynamic> _extraireListe(Map<String, dynamic> reponse, String cle) {
     final donnees = reponse[cle];
 
     if (donnees == null) {
@@ -223,10 +233,7 @@ class SynchronisationIncrementaleService {
   // EXTRAIRE LE DERNIER ID
   // ============================================================
 
-  int _extraireDernierId(
-    Map<String, dynamic> reponse,
-    String cle,
-  ) {
+  int _extraireDernierId(Map<String, dynamic> reponse, String cle) {
     final valeur = reponse[cle];
 
     if (valeur is int) {
@@ -245,9 +252,7 @@ class SynchronisationIncrementaleService {
       }
     }
 
-    throw FormatException(
-      'Le champ "$cle" reçu du serveur est invalide.',
-    );
+    throw FormatException('Le champ "$cle" reçu du serveur est invalide.');
   }
 
   // ============================================================

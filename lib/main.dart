@@ -1,8 +1,11 @@
-
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
 
 import 'services/synchronisation/synchronisation_incrementale_service.dart';
 
@@ -14,18 +17,73 @@ import 'pages/factures_page.dart';
 import 'pages/produit_page.dart';
 import 'pages/inventaire_page.dart';
 import 'repositories/authentification_repository.dart';
-import 'services/synchronisation/donnees_reference_service.dart';
+import 'repositories/equipe_repository.dart';
+import 'repositories/point_vente_repository.dart';
+import 'services/journal_erreurs.dart';
+import 'services/rapport_erreurs_service.dart';
+import 'services/session_expiree.dart';
+import 'services/api/api_client.dart';
 import 'services/synchronisation/synchronisation_globale_service.dart';
+import 'services/synchronisation/synchronisation_connexion_service.dart';
 import 'widgets/menu_lateral.dart';
 import 'theme/couleurs.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    unawaited(
+      JournalErreurs.enregistrer(
+        type: 'FlutterError',
+        service: 'Flutter',
+        erreur: details.exception,
+        stackTrace: details.stack,
+      ),
+    );
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    unawaited(
+      JournalErreurs.enregistrer(
+        type: 'PlatformError',
+        service: 'Dart runtime',
+        erreur: error,
+        stackTrace: stack,
+      ),
+    );
+    return true;
+  };
 
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 
-  await DatabaseHelper.obtenirBase();
+  try {
+    await DatabaseHelper.obtenirBase();
+  } catch (e, st) {
+    await JournalErreurs.enregistrer(
+      type: 'initialisation_sqlite',
+      service: 'démarrage application',
+      erreur: e,
+      stackTrace: st,
+    );
+    unawaited(RapportErreursService.transmettre());
+    runApp(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('Impossible d’ouvrir les données locales : $e'),
+            ),
+          ),
+        ),
+      ),
+    );
+    return;
+  }
+  unawaited(RapportErreursService.transmettre());
+  Timer.periodic(const Duration(minutes: 5), (_) {
+    unawaited(RapportErreursService.transmettre());
+  });
 
   runApp(const KirikouBF());
 }
@@ -42,9 +100,7 @@ class KirikouBF extends StatelessWidget {
         useMaterial3: true,
         fontFamily: 'Inter',
         scaffoldBackgroundColor: Couleurs.fond,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Couleurs.primaire,
-        ),
+        colorScheme: ColorScheme.fromSeed(seedColor: Couleurs.primaire),
       ),
       home: const DemarragePage(),
     );
@@ -73,38 +129,144 @@ class _DemarragePageState extends State<DemarragePage> {
   }
 
   Future<void> _verifierSession() async {
-    final session =
-        await _authentificationRepository.obtenirSession();
+    final session = await _authentificationRepository.obtenirSession();
 
     if (!mounted) return;
 
     if (session != null && session.token.isNotEmpty) {
+      var sessionValide = true;
+      final preferences = await SharedPreferences.getInstance();
+      final catalogueInitialise =
+          preferences.getBool('catalogue_initialise') ?? false;
+      var synchronisationCompleteEffectuee = false;
+
+      if (!catalogueInitialise) {
+        if (!await _serveurApiJoignable()) {
+          if (!mounted) return;
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => const ConnexionPage(
+                erreurInitiale:
+                    'Une connexion au serveur est nécessaire pour charger les données avant l’ouverture.',
+              ),
+            ),
+          );
+          return;
+        }
+        final synchronisation = SynchronisationConnexionService();
+        try {
+          await synchronisation.synchroniserApresConnexion();
+          await preferences.setBool('catalogue_initialise', true);
+          synchronisationCompleteEffectuee = true;
+        } catch (e, st) {
+          await JournalErreurs.enregistrer(
+            type: 'synchronisation_connexion',
+            service: 'initialisation avant ouverture',
+            erreur: e,
+            stackTrace: st,
+          );
+          if (!mounted) return;
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(
+              builder: (_) => ConnexionPage(
+                erreurInitiale:
+                    'La session existe, mais les données n’ont pas pu être synchronisées. Réessaie la connexion.\n$e',
+              ),
+            ),
+          );
+          return;
+        } finally {
+          synchronisation.fermer();
+        }
+      }
+
+      final api = ApiClient();
       try {
-        final service = DonneesReferenceService();
-
-        await service.synchroniser();
-        await service.afficherDonneesLocales();
-
-        service.fermer();
-      } catch (e) {
-        debugPrint(
-          'Erreur synchronisation référentiels : $e',
-        );
+        if (!synchronisationCompleteEffectuee && await _serveurApiJoignable()) {
+          await api.get('/user/');
+          final incremental = SynchronisationIncrementaleService();
+          try {
+            await incremental.synchroniser();
+          } finally {
+            incremental.fermer();
+          }
+        }
+      } on ApiException catch (e, st) {
+        if (e.statusCode == 401) {
+          sessionValide = false;
+          try {
+            await _authentificationRepository.deconnecter();
+          } catch (erreur, pile) {
+            await JournalErreurs.enregistrer(
+              type: 'authentification',
+              service: 'expiration de session',
+              erreur: erreur,
+              stackTrace: pile,
+            );
+          }
+        } else {
+          await JournalErreurs.enregistrer(
+            type: 'synchronisation_partielle',
+            service: 'vérification à la réouverture',
+            erreur: e,
+            stackTrace: st,
+          );
+        }
+      } catch (e, st) {
+        // Hors connexion, on garde la session locale et on saute cette
+        // synchronisation de démarrage.
+        final estHorsLigne =
+            e is SocketException ||
+            e is TimeoutException ||
+            e is http.ClientException;
+        if (!estHorsLigne) {
+          await JournalErreurs.enregistrer(
+            type: 'synchronisation_partielle',
+            service: 'vérification à la réouverture',
+            erreur: e,
+            stackTrace: st,
+          );
+        }
+      } finally {
+        api.fermer();
       }
 
       if (!mounted) return;
+      if (!sessionValide) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const ConnexionPage()),
+        );
+        return;
+      }
 
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => const ApplicationPage(),
+          builder: (_) =>
+              const ApplicationPage(synchronisationInitialeFaite: true),
         ),
       );
     } else {
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => const ConnexionPage(),
-        ),
+        MaterialPageRoute(builder: (_) => const ConnexionPage()),
       );
+    }
+  }
+
+  Future<bool> _serveurApiJoignable() async {
+    final uri = Uri.tryParse(ApiClient.baseUrl);
+    if (uri == null || uri.host.isEmpty) return false;
+    Socket? socket;
+    try {
+      socket = await Socket.connect(
+        uri.host,
+        uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80),
+        timeout: const Duration(seconds: 2),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      socket?.destroy();
     }
   }
 
@@ -118,11 +280,7 @@ class _DemarragePageState extends State<DemarragePage> {
   Widget build(BuildContext context) {
     return const Scaffold(
       backgroundColor: Couleurs.fond,
-      body: Center(
-        child: CircularProgressIndicator(
-          color: Couleurs.primaire,
-        ),
-      ),
+      body: Center(child: CircularProgressIndicator(color: Couleurs.primaire)),
     );
   }
 }
@@ -132,7 +290,14 @@ class _DemarragePageState extends State<DemarragePage> {
 // ============================================================
 
 class ApplicationPage extends StatefulWidget {
-  const ApplicationPage({super.key});
+  final bool premiereConnexion;
+  final bool synchronisationInitialeFaite;
+
+  const ApplicationPage({
+    super.key,
+    this.premiereConnexion = false,
+    this.synchronisationInitialeFaite = false,
+  });
 
   @override
   State<ApplicationPage> createState() => _ApplicationPageState();
@@ -147,9 +312,10 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // ============================================================
 
   late final SynchronisationIncrementaleService
-      _synchronisationIncrementaleService;
+  _synchronisationIncrementaleService;
 
   Timer? _timerSynchronisationIncrementale;
+  StreamSubscription<void>? _sessionExpireeSubscription;
 
   // ============================================================
   // CLÉ DE LA PAGE CAISSE
@@ -184,10 +350,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // Cela évite de détruire l'état d'une page lorsqu'on change
   // de menu.
 
-  final List<Widget?> _pages = List<Widget?>.filled(
-    5,
-    null,
-  );
+  final List<Widget?> _pages = List<Widget?>.filled(5, null);
 
   final List<String> _titres = const [
     'Dashboard',
@@ -209,39 +372,68 @@ class _ApplicationPageState extends State<ApplicationPage> {
   void initState() {
     super.initState();
 
+    _sessionExpireeSubscription = SessionExpiree.evenements.listen((_) {
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const ConnexionPage()),
+        (route) => false,
+      );
+    });
+
+    if (!widget.premiereConnexion && !widget.synchronisationInitialeFaite) {
+      _verifierSessionAuServeur();
+    }
+
     // La première page est créée au démarrage.
     _pages[0] = _creerPage(0);
 
     // Initialisation du service de synchronisation incrémentale.
-    _synchronisationIncrementaleService =
-        SynchronisationIncrementaleService();
+    _synchronisationIncrementaleService = SynchronisationIncrementaleService();
 
     // Première synchronisation après l'ouverture de l'application.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-
-      _synchroniserIncrementalement().catchError((e) {
-        debugPrint(
-          'Erreur synchronisation incrémentale initiale : $e',
-        );
-
-        return null;
-      });
+      if (widget.synchronisationInitialeFaite) return;
+      _demarrerSynchronisationArrierePlan();
     });
 
     // Synchronisation automatique toutes les 5 minutes.
-    _timerSynchronisationIncrementale =
-        Timer.periodic(const Duration(minutes: 5), (_) {
-      if (!mounted) return;
+    _timerSynchronisationIncrementale = Timer.periodic(
+      const Duration(minutes: 5),
+      (_) {
+        if (!mounted) return;
+        _demarrerSynchronisationArrierePlan();
+      },
+    );
+  }
 
-      _synchroniserIncrementalement().catchError((e) {
-        debugPrint(
-          'Erreur synchronisation incrémentale automatique : $e',
-        );
+  Future<void> _demarrerSynchronisationArrierePlan() async {
+    try {
+      await _synchroniserIncrementalement();
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'synchronisation',
+        service: 'incrémentale',
+        erreur: e,
+        stackTrace: st,
+      );
+    }
+  }
 
-        return null;
-      });
-    });
+  Future<void> _verifierSessionAuServeur() async {
+    final client = ApiClient();
+    try {
+      await client.get('/user/');
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'api',
+        service: 'validation de session',
+        erreur: e,
+        stackTrace: st,
+      );
+    } finally {
+      client.fermer();
+    }
   }
 
   // ============================================================
@@ -265,14 +457,11 @@ class _ApplicationPageState extends State<ApplicationPage> {
         );
 
       case 2:
-        return FacturesPage(
-          key: _facturesPageKey,
-        );
+        return FacturesPage(key: _facturesPageKey);
 
       case 3:
         return ProduitPage(
-          onSynchronisationIncrementale:
-              _synchroniserIncrementalement,
+          onSynchronisationIncrementale: _synchroniserIncrementalement,
         );
 
       case 4:
@@ -282,9 +471,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
         );
 
       default:
-        return DashboardPage(
-          onMenuSelectionne: _selectionnerMenu,
-        );
+        return DashboardPage(onMenuSelectionne: _selectionnerMenu);
     }
   }
 
@@ -295,12 +482,9 @@ class _ApplicationPageState extends State<ApplicationPage> {
   Widget _construirePages() {
     return IndexedStack(
       index: _indexActif,
-      children: List.generate(
-        _pages.length,
-        (index) {
-          return _pages[index] ?? const SizedBox.shrink();
-        },
-      ),
+      children: List.generate(_pages.length, (index) {
+        return _pages[index] ?? const SizedBox.shrink();
+      }),
     );
   }
 
@@ -309,30 +493,25 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // ============================================================
 
   Future<Map<String, int>?> _synchroniserIncrementalement() async {
-    final resultat =
-        await _synchronisationIncrementaleService.synchroniser();
+    final points = await const PointVenteRepository().obtenirTous();
+    final equipes = await const EquipeRepository().obtenirToutes();
+    if (points.isEmpty || equipes.isEmpty) return null;
+
+    final resultat = await _synchronisationIncrementaleService.synchroniser();
 
     if (resultat == null) {
-      debugPrint(
-        'Une synchronisation incrémentale est déjà en cours.',
-      );
+      debugPrint('Une synchronisation incrémentale est déjà en cours.');
 
       return null;
     }
 
     debugPrint('Synchronisation incrémentale terminée.');
 
-    debugPrint(
-      'Produits : ${resultat['produits']}',
-    );
+    debugPrint('Produits : ${resultat['produits']}');
 
-    debugPrint(
-      'Sous-produits : ${resultat['sous_produits']}',
-    );
+    debugPrint('Sous-produits : ${resultat['sous_produits']}');
 
-    debugPrint(
-      'Stocks : ${resultat['stocks']}',
-    );
+    debugPrint('Stocks : ${resultat['stocks']}');
 
     return resultat;
   }
@@ -368,12 +547,9 @@ class _ApplicationPageState extends State<ApplicationPage> {
           menuOuvert: _menuOuvert,
           onMenuSelectionne: _selectionnerMenu,
           onDeconnexion: _seDeconnecter,
-          onSynchronisationGlobale:
-              _synchroniserGlobalement,
+          onSynchronisationGlobale: _synchroniserGlobalement,
         ),
-        Expanded(
-          child: _construireZonePrincipale(),
-        ),
+        Expanded(child: _construireZonePrincipale()),
       ],
     );
   }
@@ -395,15 +571,13 @@ class _ApplicationPageState extends State<ApplicationPage> {
                   _menuOuvert = false;
                 });
               },
-              child: Container(
-                color: Colors.black.withValues(alpha: 0.35),
-              ),
+              child: Container(color: Colors.black.withValues(alpha: 0.35)),
             ),
           ),
 
         AnimatedPositioned(
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeInOut,
+          duration: const Duration(seconds: 1),
+          curve: Curves.easeInOutCubic,
           left: _menuOuvert ? 0 : -245,
           top: 0,
           bottom: 0,
@@ -413,8 +587,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
             menuOuvert: true,
             onMenuSelectionne: _selectionnerMenu,
             onDeconnexion: _seDeconnecter,
-            onSynchronisationGlobale:
-                _synchroniserGlobalement,
+            onSynchronisationGlobale: _synchroniserGlobalement,
           ),
         ),
       ],
@@ -429,9 +602,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
     return Column(
       children: [
         _construireEntete(),
-        Expanded(
-          child: _construirePages(),
-        ),
+        Expanded(child: _construirePages()),
       ],
     );
   }
@@ -446,11 +617,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
       padding: const EdgeInsets.symmetric(horizontal: 24),
       decoration: const BoxDecoration(
         color: Couleurs.blanc,
-        border: Border(
-          bottom: BorderSide(
-            color: Couleurs.bordure,
-          ),
-        ),
+        border: Border(bottom: BorderSide(color: Couleurs.bordure)),
       ),
       child: Row(
         children: [
@@ -495,9 +662,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
                 const SnackBar(
                   content: Text(
                     'Aucune nouvelle notification.',
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                    ),
+                    style: TextStyle(fontFamily: 'Inter'),
                   ),
                   behavior: SnackBarBehavior.floating,
                 ),
@@ -549,9 +714,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
           },
           child: Center(
             child: Icon(
-              _menuOuvert
-                  ? Icons.menu_open_outlined
-                  : Icons.menu_outlined,
+              _menuOuvert ? Icons.menu_open_outlined : Icons.menu_outlined,
               size: 21,
               color: Couleurs.texte,
             ),
@@ -613,14 +776,11 @@ class _ApplicationPageState extends State<ApplicationPage> {
 
       final total = resultat.totalCommandes;
 
-      final synchronisees =
-          resultat.commandesSynchronisees;
+      final synchronisees = resultat.commandesSynchronisees;
 
-      final dejaSynchronisees =
-          resultat.commandesDejaSynchronisees;
+      final dejaSynchronisees = resultat.commandesDejaSynchronisees;
 
-      final erreurs =
-          resultat.nombreErreurs;
+      final erreurs = resultat.nombreErreurs;
 
       String message;
 
@@ -642,12 +802,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            message,
-            style: const TextStyle(
-              fontFamily: 'Inter',
-            ),
-          ),
+          content: Text(message, style: const TextStyle(fontFamily: 'Inter')),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -666,22 +821,15 @@ class _ApplicationPageState extends State<ApplicationPage> {
 
       // Actualiser les statistiques du Dashboard.
       await _dashboardPageKey.currentState?.actualiser();
-
     } on SynchronisationGlobaleException catch (e) {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            e.message,
-            style: const TextStyle(
-              fontFamily: 'Inter',
-            ),
-          ),
+          content: Text(e.message, style: const TextStyle(fontFamily: 'Inter')),
           behavior: SnackBarBehavior.floating,
         ),
       );
-
     } catch (e) {
       if (!mounted) return;
 
@@ -689,14 +837,11 @@ class _ApplicationPageState extends State<ApplicationPage> {
         SnackBar(
           content: Text(
             'Erreur pendant la synchronisation : $e',
-            style: const TextStyle(
-              fontFamily: 'Inter',
-            ),
+            style: const TextStyle(fontFamily: 'Inter'),
           ),
           behavior: SnackBarBehavior.floating,
         ),
       );
-
     } finally {
       service.fermer();
     }
@@ -707,8 +852,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // ============================================================
 
   Future<void> _seDeconnecter() async {
-    final authentificationRepository =
-        AuthentificationRepository();
+    final authentificationRepository = AuthentificationRepository();
 
     await authentificationRepository.deconnecter();
 
@@ -717,9 +861,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
     if (!mounted) return;
 
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-        builder: (_) => const ConnexionPage(),
-      ),
+      MaterialPageRoute(builder: (_) => const ConnexionPage()),
       (route) => false,
     );
   }
@@ -732,6 +874,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
   void dispose() {
     // Arrêter le timer automatique.
     _timerSynchronisationIncrementale?.cancel();
+    _sessionExpireeSubscription?.cancel();
 
     // Fermer le client API de synchronisation incrémentale.
     _synchronisationIncrementaleService.fermer();

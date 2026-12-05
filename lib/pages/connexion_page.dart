@@ -1,12 +1,17 @@
 import 'package:flutter/material.dart';
 import '../services/api/api_client.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../main.dart';
 import '../repositories/authentification_repository.dart';
+import '../services/journal_erreurs.dart';
+import '../services/synchronisation/synchronisation_connexion_service.dart';
 import '../theme/couleurs.dart';
 
 class ConnexionPage extends StatefulWidget {
-  const ConnexionPage({super.key});
+  final String? erreurInitiale;
+
+  const ConnexionPage({super.key, this.erreurInitiale});
 
   @override
   State<ConnexionPage> createState() => _ConnexionPageState();
@@ -28,6 +33,12 @@ class _ConnexionPageState extends State<ConnexionPage> {
   String? _erreurConnexion;
 
   @override
+  void initState() {
+    super.initState();
+    _erreurConnexion = widget.erreurInitiale;
+  }
+
+  @override
   void dispose() {
     _emailController.dispose();
     _motDePasseController.dispose();
@@ -46,9 +57,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
       return 'Veuillez saisir votre adresse e-mail.';
     }
 
-    final expression = RegExp(
-      r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
-    );
+    final expression = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
 
     if (!expression.hasMatch(email)) {
       return 'Veuillez saisir une adresse e-mail valide.';
@@ -102,6 +111,16 @@ class _ConnexionPageState extends State<ConnexionPage> {
         motDePasse: _motDePasseController.text,
       );
 
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.setBool('catalogue_initialise', false);
+      final synchronisation = SynchronisationConnexionService();
+      try {
+        await synchronisation.synchroniserApresConnexion();
+        await preferences.setBool('catalogue_initialise', true);
+      } finally {
+        synchronisation.fermer();
+      }
+
       if (!mounted) {
         return;
       }
@@ -112,10 +131,19 @@ class _ConnexionPageState extends State<ConnexionPage> {
 
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => const ApplicationPage(),
+          builder: (_) => const ApplicationPage(
+            premiereConnexion: true,
+            synchronisationInitialeFaite: true,
+          ),
         ),
       );
-    } on AuthentificationException catch (e) {
+    } on AuthentificationException catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'authentification',
+        service: 'connexion',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) {
         return;
       }
@@ -124,7 +152,13 @@ class _ConnexionPageState extends State<ConnexionPage> {
         _connexionEnCours = false;
         _erreurConnexion = e.message;
       });
-    } on ApiException catch (e) {
+    } on ApiException catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'api',
+        service: 'connexion et synchronisation initiale',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) {
         return;
       }
@@ -133,7 +167,13 @@ class _ConnexionPageState extends State<ConnexionPage> {
         _connexionEnCours = false;
         _erreurConnexion = e.message;
       });
-    } catch (_) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'synchronisation_connexion',
+        service: 'initialisation avant ouverture',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) {
         return;
       }
@@ -141,7 +181,8 @@ class _ConnexionPageState extends State<ConnexionPage> {
       setState(() {
         _connexionEnCours = false;
         _erreurConnexion =
-            'Impossible de se connecter au serveur.';
+            'Connexion établie, mais les données n’ont pas été synchronisées. '
+            'Réessaie avant d’ouvrir l’application.\n$e';
       });
     }
   }
@@ -155,9 +196,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
       const SnackBar(
         content: Text(
           'La récupération du mot de passe sera ajoutée plus tard.',
-          style: TextStyle(
-            fontFamily: 'Inter',
-          ),
+          style: TextStyle(fontFamily: 'Inter'),
         ),
         behavior: SnackBarBehavior.floating,
       ),
@@ -181,14 +220,14 @@ class _ConnexionPageState extends State<ConnexionPage> {
             final margeHorizontale = largeur >= 700
                 ? 32.0
                 : largeur >= 450
-                    ? 24.0
-                    : 16.0;
+                ? 24.0
+                : 16.0;
 
             final margeVerticale = hauteur >= 650
                 ? 40.0
                 : hauteur >= 500
-                    ? 24.0
-                    : 12.0;
+                ? 24.0
+                : 12.0;
 
             return SingleChildScrollView(
               padding: EdgeInsets.symmetric(
@@ -201,9 +240,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
                 ),
                 child: Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxWidth: 470,
-                    ),
+                    constraints: const BoxConstraints(maxWidth: 470),
                     child: _construireFormulaire(),
                   ),
                 ),
@@ -226,9 +263,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
       decoration: BoxDecoration(
         color: Couleurs.blanc,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: Couleurs.bordure,
-        ),
+        border: Border.all(color: Couleurs.bordure),
         boxShadow: const [
           BoxShadow(
             color: Color(0x12000000),
@@ -247,8 +282,8 @@ class _ConnexionPageState extends State<ConnexionPage> {
             const SizedBox(height: 32),
 
             _construireChamp(
-              label: 'Adresse e-mail',
-              hint: 'votre@email.com',
+              label: 'Email',
+              hint: 'Email',
               icon: Icons.email_outlined,
               controller: _emailController,
               validator: _verifierEmail,
@@ -267,7 +302,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
 
             _construireChamp(
               label: 'Mot de passe',
-              hint: 'Votre mot de passe',
+              hint: 'Mot de passe',
               icon: Icons.lock_outline,
               controller: _motDePasseController,
               validator: _verifierMotDePasse,
@@ -291,8 +326,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
                     : 'Afficher le mot de passe',
                 onPressed: () {
                   setState(() {
-                    _afficherMotDePasse =
-                        !_afficherMotDePasse;
+                    _afficherMotDePasse = !_afficherMotDePasse;
                   });
                 },
                 icon: Icon(
@@ -398,10 +432,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
           child: Checkbox(
             value: _seSouvenir,
             activeColor: Couleurs.primaire,
-            side: const BorderSide(
-              color: Couleurs.bordure,
-              width: 1.4,
-            ),
+            side: const BorderSide(color: Couleurs.bordure, width: 1.4),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(4),
             ),
@@ -435,8 +466,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
           style: TextButton.styleFrom(
             padding: EdgeInsets.zero,
             minimumSize: Size.zero,
-            tapTargetSize:
-                MaterialTapTargetSize.shrinkWrap,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
           child: const Text(
             'Mot de passe oublié ?',
@@ -460,27 +490,18 @@ class _ConnexionPageState extends State<ConnexionPage> {
   Widget _construireErreurConnexion() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(
-        horizontal: 13,
-        vertical: 11,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
       decoration: BoxDecoration(
         color: Couleurs.danger.withValues(alpha: 0.07),
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: Couleurs.danger.withValues(alpha: 0.18),
-        ),
+        border: Border.all(color: Couleurs.danger.withValues(alpha: 0.18)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Padding(
             padding: EdgeInsets.only(top: 1),
-            child: Icon(
-              Icons.error_outline,
-              size: 19,
-              color: Couleurs.danger,
-            ),
+            child: Icon(Icons.error_outline, size: 19, color: Couleurs.danger),
           ),
 
           const SizedBox(width: 9),
@@ -515,29 +536,35 @@ class _ConnexionPageState extends State<ConnexionPage> {
             ? SystemMouseCursors.basic
             : SystemMouseCursors.click,
         child: ElevatedButton(
-          onPressed:
-              _connexionEnCours ? null : _seConnecter,
+          onPressed: _connexionEnCours ? null : _seConnecter,
           style: ElevatedButton.styleFrom(
             elevation: 0,
             backgroundColor: Couleurs.primaire,
-            disabledBackgroundColor:
-                Couleurs.secondaire.withValues(alpha: 0.65),
+            disabledBackgroundColor: Couleurs.secondaire.withValues(
+              alpha: 0.65,
+            ),
             foregroundColor: Couleurs.blanc,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(8),
             ),
           ),
           child: _connexionEnCours
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.1,
-                    valueColor:
-                        AlwaysStoppedAnimation<Color>(
-                      Couleurs.blanc,
+              ? const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.1,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          Couleurs.blanc,
+                        ),
+                      ),
                     ),
-                  ),
+                    SizedBox(width: 10),
+                    Text('Synchronisation des données…'),
+                  ],
                 )
               : const Text(
                   'Se connecter',
@@ -561,34 +588,22 @@ class _ConnexionPageState extends State<ConnexionPage> {
       children: [
         Row(
           children: [
-            const Expanded(
-              child: Divider(
-                color: Couleurs.bordure,
-                height: 1,
-              ),
-            ),
+            const Expanded(child: Divider(color: Couleurs.bordure, height: 1)),
 
             Padding(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Text(
                 'KirikouBF',
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
-                  color:
-                      Couleurs.muted.withValues(alpha: 0.8),
+                  color: Couleurs.muted.withValues(alpha: 0.8),
                 ),
               ),
             ),
 
-            const Expanded(
-              child: Divider(
-                color: Couleurs.bordure,
-                height: 1,
-              ),
-            ),
+            const Expanded(child: Divider(color: Couleurs.bordure, height: 1)),
           ],
         ),
 
@@ -666,35 +681,26 @@ class _ConnexionPageState extends State<ConnexionPage> {
               color: Couleurs.muted,
             ),
 
-            prefixIcon: Icon(
-              icon,
-              size: 20,
-              color: Couleurs.muted,
-            ),
+            prefixIcon: Icon(icon, size: 20, color: Couleurs.muted),
 
             suffixIcon: suffixIcon,
 
             filled: true,
             fillColor: Couleurs.blanc,
 
-            contentPadding:
-                const EdgeInsets.symmetric(
+            contentPadding: const EdgeInsets.symmetric(
               horizontal: 14,
               vertical: 14,
             ),
 
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
-              borderSide: const BorderSide(
-                color: Couleurs.bordure,
-              ),
+              borderSide: const BorderSide(color: Couleurs.bordure),
             ),
 
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
-              borderSide: const BorderSide(
-                color: Couleurs.bordure,
-              ),
+              borderSide: const BorderSide(color: Couleurs.bordure),
             ),
 
             focusedBorder: OutlineInputBorder(
@@ -707,17 +713,12 @@ class _ConnexionPageState extends State<ConnexionPage> {
 
             errorBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
-              borderSide: const BorderSide(
-                color: Couleurs.danger,
-              ),
+              borderSide: const BorderSide(color: Couleurs.danger),
             ),
 
             focusedErrorBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(8),
-              borderSide: const BorderSide(
-                color: Couleurs.danger,
-                width: 1.5,
-              ),
+              borderSide: const BorderSide(color: Couleurs.danger, width: 1.5),
             ),
           ),
         ),

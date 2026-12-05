@@ -20,9 +20,7 @@ class ProduitRepository {
       orderBy: 'nom ASC',
     );
 
-    return resultats
-        .map((map) => Produit.fromMap(map))
-        .toList();
+    return resultats.map((map) => Produit.fromMap(map)).toList();
   }
 
   /// Récupère un produit grâce à son identifiant local/Django.
@@ -60,44 +58,47 @@ class ProduitRepository {
       orderBy: 'nom ASC',
     );
 
-    return resultats
-        .map((map) => Produit.fromMap(map))
-        .toList();
+    return resultats.map((map) => Produit.fromMap(map)).toList();
   }
 
   /// Insère un nouveau produit ou remplace le produit
   /// existant ayant le même identifiant.
   Future<void> enregistrer(Produit produit) async {
     final db = await _db;
-
-    await db.insert(
-      DatabaseTables.produit,
-      produit.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      final updated = await txn.update(
+        DatabaseTables.produit,
+        produit.toMap(),
+        where: 'id = ?',
+        whereArgs: [produit.id],
+      );
+      if (updated == 0) {
+        await txn.insert(DatabaseTables.produit, produit.toMap());
+      }
+    });
   }
 
   /// Insère plusieurs produits en une seule opération.
-  Future<void> enregistrerPlusieurs(
-    List<Produit> produits,
-  ) async {
+  Future<void> enregistrerPlusieurs(List<Produit> produits) async {
     if (produits.isEmpty) {
       return;
     }
 
     final db = await _db;
 
-    final batch = db.batch();
-
-    for (final produit in produits) {
-      batch.insert(
-        DatabaseTables.produit,
-        produit.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
-
-    await batch.commit(noResult: true);
+    await db.transaction((txn) async {
+      for (final produit in produits) {
+        final updated = await txn.update(
+          DatabaseTables.produit,
+          produit.toMap(),
+          where: 'id = ?',
+          whereArgs: [produit.id],
+        );
+        if (updated == 0) {
+          await txn.insert(DatabaseTables.produit, produit.toMap());
+        }
+      }
+    });
   }
 
   /// Met à jour un produit existant.
@@ -119,11 +120,7 @@ class ProduitRepository {
   Future<int> supprimer(int id) async {
     final db = await _db;
 
-    return db.delete(
-      DatabaseTables.produit,
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    return db.delete(DatabaseTables.produit, where: 'id = ?', whereArgs: [id]);
   }
 
   /// Supprime tous les produits locaux.
@@ -133,9 +130,7 @@ class ProduitRepository {
   Future<int> supprimerTous() async {
     final db = await _db;
 
-    return db.delete(
-      DatabaseTables.produit,
-    );
+    return db.delete(DatabaseTables.produit);
   }
 
   /// Nombre de produits présents localement.

@@ -1,4 +1,3 @@
-
 import 'package:sqflite/sqflite.dart';
 
 import '../core/database/database_helper.dart';
@@ -6,6 +5,7 @@ import '../core/database/database_tables.dart';
 import '../models/produit.dart';
 import '../models/sous_produit.dart';
 import '../models/stock.dart';
+import '../services/journal_erreurs.dart';
 
 class SynchronisationIncrementaleRepository {
   const SynchronisationIncrementaleRepository();
@@ -22,14 +22,14 @@ class SynchronisationIncrementaleRepository {
   // INITIALISER LES CURSEURS
   // ============================================================
 
-  /// Initialise les curseurs à partir des données déjà présentes
-  /// dans SQLite.
+  /// Initialise les curseurs. Au premier passage, repart de zéro pour
+  /// pouvoir réparer les trous d'importation des anciennes versions.
   ///
   /// Cette initialisation intervient une seule fois, après
   /// la synchronisation initiale des données de référence.
   ///
-  /// Elle évite de télécharger une nouvelle fois tous les
-  /// produits et sous-produits déjà présents localement.
+  /// Les lignes déjà présentes sont mises à jour sans suppression; les
+  /// curseurs persistés évitent tout rechargement complet au démarrage suivant.
 
   Future<Map<String, int>> initialiserCurseurs() async {
     final db = await _db;
@@ -51,37 +51,24 @@ class SynchronisationIncrementaleRepository {
 
       final configuration = result.first;
 
-      final dateInitialisation =
-          configuration['date_derniere_synchronisation'];
+      final dateInitialisation = configuration['date_derniere_synchronisation'];
 
       // --------------------------------------------------------
       // PREMIERE INITIALISATION
       // --------------------------------------------------------
 
       if (dateInitialisation == null) {
-        final produits = await txn.rawQuery('''
-          SELECT COALESCE(MAX(id), 0) AS dernier_id
-          FROM ${DatabaseTables.produit}
-        ''');
-
-        final sousProduits = await txn.rawQuery('''
-          SELECT COALESCE(MAX(id), 0) AS dernier_id
-          FROM ${DatabaseTables.sousProduit}
-        ''');
-
-        final dernierProduitId =
-            (produits.first['dernier_id'] as num).toInt();
-
-        final dernierSousProduitId =
-            (sousProduits.first['dernier_id'] as num).toInt();
+        // Rejouer depuis zéro évite de masquer les trous laissés par
+        // d'anciennes importations incomplètes (MAX(id) les ignorerait).
+        const dernierProduitId = 0;
+        const dernierSousProduitId = 0;
 
         await txn.update(
           DatabaseTables.synchronisationIncrementale,
           {
             'dernier_produit_id': dernierProduitId,
             'dernier_sous_produit_id': dernierSousProduitId,
-            'date_derniere_synchronisation':
-                DateTime.now().toIso8601String(),
+            'date_derniere_synchronisation': DateTime.now().toIso8601String(),
           },
           where: 'id = ?',
           whereArgs: [1],
@@ -98,8 +85,8 @@ class SynchronisationIncrementaleRepository {
       // --------------------------------------------------------
 
       return {
-        'dernier_produit_id':
-            (configuration['dernier_produit_id'] as num).toInt(),
+        'dernier_produit_id': (configuration['dernier_produit_id'] as num)
+            .toInt(),
         'dernier_sous_produit_id':
             (configuration['dernier_sous_produit_id'] as num).toInt(),
       };
@@ -129,8 +116,8 @@ class SynchronisationIncrementaleRepository {
     final configuration = result.first;
 
     return {
-      'dernier_produit_id':
-          (configuration['dernier_produit_id'] as num).toInt(),
+      'dernier_produit_id': (configuration['dernier_produit_id'] as num)
+          .toInt(),
       'dernier_sous_produit_id':
           (configuration['dernier_sous_produit_id'] as num).toInt(),
     };
@@ -151,29 +138,37 @@ class SynchronisationIncrementaleRepository {
   }) async {
     final db = await _db;
 
-    await db.transaction((txn) async {
-      // --------------------------------------------------------
-      // ENREGISTRER LES PRODUITS
-      // --------------------------------------------------------
-
-      for (final element in produits) {
+    var erreurs = 0;
+    for (final element in produits) {
+      try {
         if (element is! Map) {
-          throw const FormatException(
-            'Format de produit invalide reçu du serveur.',
-          );
+          throw const FormatException('Format de produit invalide.');
         }
-
-        final donnees = Map<String, dynamic>.from(element);
-
-        final produit = Produit.fromMap(donnees);
-
-        await txn.insert(
-          DatabaseTables.produit,
-          produit.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.ignore,
+        final produit = Produit.fromMap(Map<String, dynamic>.from(element));
+        await db.transaction((txn) async {
+          final updated = await txn.update(
+            DatabaseTables.produit,
+            produit.toMap(),
+            where: 'id = ?',
+            whereArgs: [produit.id],
+          );
+          if (updated == 0) {
+            await txn.insert(DatabaseTables.produit, produit.toMap());
+          }
+        });
+      } catch (e, st) {
+        erreurs++;
+        await JournalErreurs.enregistrer(
+          type: 'sqlite_sync',
+          service: 'produits',
+          erreur: e,
+          stackTrace: st,
         );
       }
+    }
+    if (erreurs > 0) return;
 
+    await db.transaction((txn) async {
       // --------------------------------------------------------
       // METTRE A JOUR LE CURSEUR
       // --------------------------------------------------------
@@ -187,23 +182,21 @@ class SynchronisationIncrementaleRepository {
       );
 
       if (configuration.isEmpty) {
-        throw StateError(
-          'Configuration de synchronisation introuvable.',
-        );
+        throw StateError('Configuration de synchronisation introuvable.');
       }
 
-      final curseurActuel =
-          (configuration.first['dernier_produit_id'] as num).toInt();
+      final curseurActuel = (configuration.first['dernier_produit_id'] as num)
+          .toInt();
 
-      final nouveauCurseur =
-          dernierId > curseurActuel ? dernierId : curseurActuel;
+      final nouveauCurseur = dernierId > curseurActuel
+          ? dernierId
+          : curseurActuel;
 
       await txn.update(
         DatabaseTables.synchronisationIncrementale,
         {
           'dernier_produit_id': nouveauCurseur,
-          'date_derniere_synchronisation':
-              DateTime.now().toIso8601String(),
+          'date_derniere_synchronisation': DateTime.now().toIso8601String(),
         },
         where: 'id = ?',
         whereArgs: [1],
@@ -230,51 +223,71 @@ class SynchronisationIncrementaleRepository {
   }) async {
     final db = await _db;
 
+    var erreurs = 0;
+    final sousProduitsEnErreur = <int>{};
+    for (final element in sousProduits) {
+      SousProduit? item;
+      try {
+        if (element is! Map) {
+          throw const FormatException('Format de sous-produit invalide.');
+        }
+        item = SousProduit.fromMap(Map<String, dynamic>.from(element));
+        await db.transaction((txn) async {
+          await _enregistrerSousProduitSansPerte(
+            txn: txn,
+            sousProduit: item!,
+            stocksRecus: stocks,
+          );
+        });
+      } catch (e, st) {
+        erreurs++;
+        if (item != null) sousProduitsEnErreur.add(item.id);
+        await JournalErreurs.enregistrer(
+          type: 'sqlite_sync',
+          service: 'sous_produits',
+          erreur: e,
+          stackTrace: st,
+          contexte: {
+            if (item != null) 'sous_produit_id': item.id,
+            'reprise': 'curseur conservé',
+          },
+        );
+      }
+    }
+    for (final element in stocks) {
+      try {
+        if (element is! Map) {
+          throw const FormatException('Format de stock invalide.');
+        }
+        final item = Stock.fromMap(Map<String, dynamic>.from(element));
+        if (item.sousProduitId != null &&
+            sousProduitsEnErreur.contains(item.sousProduitId)) {
+          continue;
+        }
+        await db.transaction((txn) async {
+          final updated = await txn.update(
+            DatabaseTables.stock,
+            item.toMap(),
+            where: 'id = ?',
+            whereArgs: [item.id],
+          );
+          if (updated == 0) {
+            await txn.insert(DatabaseTables.stock, item.toMap());
+          }
+        });
+      } catch (e, st) {
+        erreurs++;
+        await JournalErreurs.enregistrer(
+          type: 'sqlite_sync',
+          service: 'stocks',
+          erreur: e,
+          stackTrace: st,
+        );
+      }
+    }
+    if (erreurs > 0) return;
+
     await db.transaction((txn) async {
-      // --------------------------------------------------------
-      // ENREGISTRER LES SOUS-PRODUITS
-      // --------------------------------------------------------
-
-      for (final element in sousProduits) {
-        if (element is! Map) {
-          throw const FormatException(
-            'Format de sous-produit invalide reçu du serveur.',
-          );
-        }
-
-        final donnees = Map<String, dynamic>.from(element);
-
-        final sousProduit = SousProduit.fromMap(donnees);
-
-        await txn.insert(
-          DatabaseTables.sousProduit,
-          sousProduit.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
-      }
-
-      // --------------------------------------------------------
-      // ENREGISTRER LES STOCKS
-      // --------------------------------------------------------
-
-      for (final element in stocks) {
-        if (element is! Map) {
-          throw const FormatException(
-            'Format de stock invalide reçu du serveur.',
-          );
-        }
-
-        final donnees = Map<String, dynamic>.from(element);
-
-        final stock = Stock.fromMap(donnees);
-
-        await txn.insert(
-          DatabaseTables.stock,
-          stock.toMap(),
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
-      }
-
       // --------------------------------------------------------
       // METTRE A JOUR LE CURSEUR
       // --------------------------------------------------------
@@ -288,28 +301,170 @@ class SynchronisationIncrementaleRepository {
       );
 
       if (configuration.isEmpty) {
-        throw StateError(
-          'Configuration de synchronisation introuvable.',
-        );
+        throw StateError('Configuration de synchronisation introuvable.');
       }
 
       final curseurActuel =
-          (configuration.first['dernier_sous_produit_id'] as num)
-              .toInt();
+          (configuration.first['dernier_sous_produit_id'] as num).toInt();
 
-      final nouveauCurseur =
-          dernierId > curseurActuel ? dernierId : curseurActuel;
+      final nouveauCurseur = dernierId > curseurActuel
+          ? dernierId
+          : curseurActuel;
 
       await txn.update(
         DatabaseTables.synchronisationIncrementale,
         {
           'dernier_sous_produit_id': nouveauCurseur,
-          'date_derniere_synchronisation':
-              DateTime.now().toIso8601String(),
+          'date_derniere_synchronisation': DateTime.now().toIso8601String(),
         },
         where: 'id = ?',
         whereArgs: [1],
       );
     });
+  }
+
+  Future<void> _enregistrerSousProduitSansPerte({
+    required DatabaseExecutor txn,
+    required SousProduit sousProduit,
+    required List<dynamic> stocksRecus,
+  }) async {
+    final existantMemeId = await txn.query(
+      DatabaseTables.sousProduit,
+      columns: ['id'],
+      where: 'id = ?',
+      whereArgs: [sousProduit.id],
+      limit: 1,
+    );
+
+    {
+      final criteres = <String>['identifiant = ?'];
+      final arguments = <Object?>[sousProduit.id, sousProduit.identifiant];
+      if (sousProduit.numero != null && sousProduit.numero!.isNotEmpty) {
+        criteres.add('numero = ?');
+        arguments.add(sousProduit.numero);
+      }
+
+      final conflits = await txn.query(
+        DatabaseTables.sousProduit,
+        columns: ['id'],
+        where: 'id != ? AND (${criteres.join(' OR ')})',
+        whereArgs: arguments,
+      );
+
+      if (conflits.length > 1) {
+        throw StateError(
+          'Le sous-produit ${sousProduit.id} correspond à plusieurs '
+          'identités locales; aucune ligne n’a été supprimée.',
+        );
+      }
+
+      if (conflits.isNotEmpty) {
+        final ancienId = (conflits.first['id'] as num).toInt();
+        final lignesCommande = await txn.rawQuery(
+          'SELECT COUNT(*) AS total FROM ${DatabaseTables.shop} '
+          'WHERE article_id = ?',
+          [ancienId],
+        );
+        final nombreLignesCommande = (lignesCommande.first['total'] as num)
+            .toInt();
+        if (nombreLignesCommande > 0) {
+          throw StateError(
+            'Le numéro du sous-produit ${sousProduit.id} est déjà utilisé '
+            'par l’article local $ancienId lié à '
+            '$nombreLignesCommande ligne(s) de commande; données préservées.',
+          );
+        }
+
+        final stocksLocaux = await txn.query(
+          DatabaseTables.stock,
+          columns: ['point_de_vente_id', 'quantite'],
+          where: 'sous_produit_id = ?',
+          whereArgs: [ancienId],
+        );
+        final stocksServeur = <Map<String, int>>[];
+        for (final element in stocksRecus) {
+          if (element is! Map) continue;
+          final stock = Map<String, dynamic>.from(element);
+          if (_entier(stock['sous_produit_id']) != sousProduit.id) continue;
+          final pointVenteId = _entier(stock['point_de_vente_id']);
+          final quantite = _entier(stock['quantite']);
+          if (pointVenteId == null || quantite == null) {
+            throw const FormatException(
+              'Le stock reçu pour la réconciliation est invalide.',
+            );
+          }
+          stocksServeur.add({
+            'point_de_vente_id': pointVenteId,
+            'quantite': quantite,
+          });
+        }
+
+        if (!_stocksEgaux(stocksLocaux, stocksServeur)) {
+          throw StateError(
+            'Le numéro du sous-produit ${sousProduit.id} appartient à '
+            'l’article local $ancienId, mais ses stocks diffèrent de ceux '
+            'du serveur; données préservées pour réconciliation.',
+          );
+        }
+
+        // Aucun article de commande ne dépend de cette ancienne ligne et
+        // son stock est identique au serveur. La transaction remplace
+        // uniquement cette identité de catalogue et ses stocks référentiels.
+        await txn.delete(
+          DatabaseTables.stock,
+          where: 'sous_produit_id = ?',
+          whereArgs: [ancienId],
+        );
+        await txn.delete(
+          DatabaseTables.sousProduit,
+          where: 'id = ?',
+          whereArgs: [ancienId],
+        );
+      }
+    }
+
+    final updated = await txn.update(
+      DatabaseTables.sousProduit,
+      sousProduit.toMap(),
+      where: 'id = ?',
+      whereArgs: [sousProduit.id],
+    );
+    if (updated == 0) {
+      await txn.insert(DatabaseTables.sousProduit, sousProduit.toMap());
+    }
+  }
+
+  bool _stocksEgaux(
+    List<Map<String, Object?>> locaux,
+    List<Map<String, int>> serveur,
+  ) {
+    final localParPoint = <int, int>{};
+    for (final stock in locaux) {
+      final pointId = _entier(stock['point_de_vente_id']);
+      final quantite = _entier(stock['quantite']);
+      if (pointId == null ||
+          quantite == null ||
+          localParPoint.containsKey(pointId)) {
+        return false;
+      }
+      localParPoint[pointId] = quantite;
+    }
+
+    final serveurParPoint = <int, int>{};
+    for (final stock in serveur) {
+      final pointId = stock['point_de_vente_id']!;
+      if (serveurParPoint.containsKey(pointId)) return false;
+      serveurParPoint[pointId] = stock['quantite']!;
+    }
+    return localParPoint.length == serveurParPoint.length &&
+        localParPoint.entries.every(
+          (entry) => serveurParPoint[entry.key] == entry.value,
+        );
+  }
+
+  int? _entier(dynamic valeur) {
+    if (valeur is int) return valeur;
+    if (valeur is num) return valeur.toInt();
+    return int.tryParse(valeur?.toString() ?? '');
   }
 }

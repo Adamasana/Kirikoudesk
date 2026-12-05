@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+
 import '../../core/database/database_helper.dart';
 import '../../core/database/database_tables.dart';
 import '../../models/commande.dart';
@@ -15,19 +20,15 @@ class CommandeSyncService {
     ApiClient? apiClient,
     CommandeRepository? commandeRepository,
     StockRepository? stockRepository,
-  })  : _apiClient = apiClient ?? ApiClient(),
-        _commandeRepository =
-            commandeRepository ?? const CommandeRepository(),
-        _stockRepository =
-            stockRepository ?? const StockRepository();
+  }) : _apiClient = apiClient ?? ApiClient(),
+       _commandeRepository = commandeRepository ?? const CommandeRepository(),
+       _stockRepository = stockRepository ?? const StockRepository();
 
   // ============================================================
   // SYNCHRONISER UNE COMMANDE VALIDÉE
   // ============================================================
 
-  Future<Commande> synchroniserCommande(
-    Commande commande,
-  ) async {
+  Future<Commande> synchroniserCommande(Commande commande) async {
     // ----------------------------------------------------------
     // 1. Vérifications locales
     // ----------------------------------------------------------
@@ -72,8 +73,7 @@ class CommandeSyncService {
     // Si elle est déjà synchronisée, inutile de la renvoyer.
     // ----------------------------------------------------------
 
-    if (commande.syncStatus == 'synced' &&
-        commande.idDjango != null) {
+    if (commande.syncStatus == 'synced' && commande.idDjango != null) {
       return commande;
     }
 
@@ -81,8 +81,7 @@ class CommandeSyncService {
     // 2. Récupérer les articles
     // ----------------------------------------------------------
 
-    final shops =
-        await _commandeRepository.obtenirShopsParCommande(
+    final shops = await _commandeRepository.obtenirShopsParCommande(
       commande.id!,
     );
 
@@ -101,9 +100,7 @@ class CommandeSyncService {
     final articles = <Map<String, dynamic>>[];
 
     for (final shop in shops) {
-      final articleId = _convertirEnInt(
-        shop['article_id'],
-      );
+      final articleId = _convertirEnInt(shop['article_id']);
 
       if (articleId == null) {
         throw const CommandeSyncException(
@@ -118,13 +115,9 @@ class CommandeSyncService {
 
       final sousProduitResultats = await db.query(
         DatabaseTables.sousProduit,
-        columns: [
-          'identifiant',
-        ],
+        columns: ['identifiant'],
         where: 'id = ?',
-        whereArgs: [
-          articleId,
-        ],
+        whereArgs: [articleId],
         limit: 1,
       );
 
@@ -135,10 +128,7 @@ class CommandeSyncService {
       }
 
       final identifiant =
-          sousProduitResultats.first['identifiant']
-                  ?.toString()
-                  .trim() ??
-              '';
+          sousProduitResultats.first['identifiant']?.toString().trim() ?? '';
 
       if (identifiant.isEmpty) {
         throw CommandeSyncException(
@@ -147,11 +137,7 @@ class CommandeSyncService {
         );
       }
 
-      final quantite =
-          _convertirEnInt(
-                shop['quantite'],
-              ) ??
-              0;
+      final quantite = _convertirEnInt(shop['quantite']) ?? 0;
 
       if (quantite < 1) {
         throw const CommandeSyncException(
@@ -159,10 +145,7 @@ class CommandeSyncService {
         );
       }
 
-      articles.add({
-        'identifiant': identifiant,
-        'quantite': quantite,
-      });
+      articles.add({'identifiant': identifiant, 'quantite': quantite});
     }
 
     // ----------------------------------------------------------
@@ -199,22 +182,17 @@ class CommandeSyncService {
     // ----------------------------------------------------------
 
     try {
-      final reponse = await _apiClient.post(
-        '/synchroniser_commande/',
-        donnees: donnees,
-      );
+      final reponse = await _posterAvecReprises(donnees);
 
       // --------------------------------------------------------
       // Django n'a pas confirmé la synchronisation
       // --------------------------------------------------------
 
       if (reponse['success'] != true) {
-        final code =
-            reponse['code']?.toString() ?? '';
+        final code = reponse['code']?.toString() ?? '';
 
         final message =
-            reponse['message']?.toString() ??
-                'La synchronisation a échoué.';
+            reponse['message']?.toString() ?? 'La synchronisation a échoué.';
 
         // ------------------------------------------------------
         // STOCK INSUFFISANT
@@ -225,15 +203,10 @@ class CommandeSyncService {
         // ------------------------------------------------------
 
         if (code == 'stock_insuffisant') {
-          await _gererStockInsuffisant(
-            reponse,
-          );
+          await _gererStockInsuffisant(reponse);
         }
 
-        await _marquerEnAttente(
-          commande,
-          message,
-        );
+        await _marquerEnAttente(commande, message);
 
         throw CommandeSyncException(
           message,
@@ -244,24 +217,16 @@ class CommandeSyncService {
       // 6. Récupérer l'identifiant Django
       // --------------------------------------------------------
 
-      final commandeDjangoId =
-          _convertirEnInt(
-        reponse['commande_id'],
-      );
+      final commandeDjangoId = _convertirEnInt(reponse['commande_id']);
 
       if (commandeDjangoId == null) {
         const message =
             'Django a confirmé la synchronisation mais '
             'n’a pas retourné d’identifiant de commande valide.';
 
-        await _marquerEnAttente(
-          commande,
-          message,
-        );
+        await _marquerEnAttente(commande, message);
 
-        throw const CommandeSyncException(
-          message,
-        );
+        throw const CommandeSyncException(message);
       }
 
       // --------------------------------------------------------
@@ -292,8 +257,7 @@ class CommandeSyncService {
       // 9. Construire la version finale
       // --------------------------------------------------------
 
-      final commandeSynchronisee =
-          commande.copyWith(
+      final commandeSynchronisee = commande.copyWith(
         idDjango: commandeDjangoId,
         statutLocal: 'Facture',
         syncStatus: 'synced',
@@ -323,10 +287,7 @@ class CommandeSyncService {
       // --------------------------------------------------------
 
       try {
-        await _commandeRepository
-            .supprimerApresSynchronisation(
-          commande.id!,
-        );
+        await _commandeRepository.supprimerApresSynchronisation(commande.id!);
       } catch (e) {
         throw CommandeSyncException(
           'La facture a bien été synchronisée avec le serveur, '
@@ -346,20 +307,12 @@ class CommandeSyncService {
       // --------------------------------------------------------
 
       if (_estStockInsuffisant(e)) {
-        await _gererStockInsuffisant(
-          e.data,
-        );
+        await _gererStockInsuffisant(e.data);
       }
 
-      await _marquerEnAttente(
-        commande,
-        e.message,
-      );
+      await _marquerEnAttente(commande, e.message);
 
-      throw CommandeSyncException(
-        e.message,
-        cause: e,
-      );
+      throw CommandeSyncException(e.message, cause: e);
     } on CommandeSyncException {
       rethrow;
     } catch (e) {
@@ -367,8 +320,7 @@ class CommandeSyncService {
       // Erreur inattendue
       // --------------------------------------------------------
 
-      final commandeActuelle =
-          await _commandeRepository.obtenirParId(
+      final commandeActuelle = await _commandeRepository.obtenirParId(
         commande.id!,
       );
 
@@ -382,18 +334,37 @@ class CommandeSyncService {
         );
       }
 
-      const message =
-          'Impossible de synchroniser la commande.';
+      const message = 'Impossible de synchroniser la commande.';
 
-      await _marquerEnAttente(
-        commande,
-        message,
-      );
+      await _marquerEnAttente(commande, message);
 
-      throw CommandeSyncException(
-        message,
-        cause: e,
-      );
+      throw CommandeSyncException(message, cause: e);
+    }
+  }
+
+  Future<Map<String, dynamic>> _posterAvecReprises(
+    Map<String, dynamic> donnees,
+  ) async {
+    const delais = [Duration(milliseconds: 400), Duration(seconds: 1)];
+    for (var tentative = 0; ; tentative++) {
+      try {
+        return await _apiClient
+            .post('/synchroniser_commande/', donnees: donnees)
+            .timeout(const Duration(seconds: 15));
+      } on ApiException catch (e) {
+        if (e.statusCode == 401 ||
+            e.statusCode < 500 ||
+            tentative >= delais.length) {
+          rethrow;
+        }
+      } on TimeoutException {
+        if (tentative >= delais.length) rethrow;
+      } on SocketException {
+        if (tentative >= delais.length) rethrow;
+      } on http.ClientException {
+        if (tentative >= delais.length) rethrow;
+      }
+      await Future<void>.delayed(delais[tentative]);
     }
   }
 
@@ -401,25 +372,18 @@ class CommandeSyncService {
   // GESTION DU STOCK INSUFFISANT
   // ============================================================
 
-  Future<void> _gererStockInsuffisant(
-    dynamic donnees,
-  ) async {
+  Future<void> _gererStockInsuffisant(dynamic donnees) async {
     if (donnees is! Map) {
       return;
     }
 
-    final code =
-        donnees['code']?.toString() ?? '';
+    final code = donnees['code']?.toString() ?? '';
 
     if (code != 'stock_insuffisant') {
       return;
     }
 
-    final identifiant =
-        donnees['identifiant']
-            ?.toString()
-            .trim() ??
-        '';
+    final identifiant = donnees['identifiant']?.toString().trim() ?? '';
 
     if (identifiant.isEmpty) {
       return;
@@ -429,8 +393,7 @@ class CommandeSyncService {
     // Récupérer la session de l'utilisateur connecté
     // ----------------------------------------------------------
 
-    final session =
-        await Session.fromPreferences();
+    final session = await Session.fromPreferences();
 
     if (session == null) {
       throw const CommandeSyncException(
@@ -439,8 +402,7 @@ class CommandeSyncService {
       );
     }
 
-    final pointVenteId =
-        session.pointVenteId;
+    final pointVenteId = session.pointVenteId;
 
     if (pointVenteId == null) {
       throw const CommandeSyncException(
@@ -453,20 +415,13 @@ class CommandeSyncService {
     // Retrouver le sous-produit local par son identifiant
     // ----------------------------------------------------------
 
-    final db =
-        await DatabaseHelper.obtenirBase();
+    final db = await DatabaseHelper.obtenirBase();
 
-    final sousProduitResultats =
-        await db.query(
+    final sousProduitResultats = await db.query(
       DatabaseTables.sousProduit,
-      columns: [
-        'id',
-        'identifiant',
-      ],
+      columns: ['id', 'identifiant'],
       where: 'identifiant = ?',
-      whereArgs: [
-        identifiant,
-      ],
+      whereArgs: [identifiant],
       limit: 1,
     );
 
@@ -477,10 +432,7 @@ class CommandeSyncService {
       );
     }
 
-    final sousProduitId =
-        _convertirEnInt(
-      sousProduitResultats.first['id'],
-    );
+    final sousProduitId = _convertirEnInt(sousProduitResultats.first['id']);
 
     if (sousProduitId == null) {
       throw CommandeSyncException(
@@ -493,9 +445,7 @@ class CommandeSyncService {
     // Retrouver le stock local du point de vente courant
     // ----------------------------------------------------------
 
-    final stock =
-        await _stockRepository
-            .obtenirParPointVenteEtSousProduit(
+    final stock = await _stockRepository.obtenirParPointVenteEtSousProduit(
       pointDeVenteId: pointVenteId,
       sousProduitId: sousProduitId,
     );
@@ -511,28 +461,19 @@ class CommandeSyncService {
     // Mettre le stock local à zéro
     // ----------------------------------------------------------
 
-    await _stockRepository.mettreAJour(
-      stock.copyWith(
-        quantite: 0,
-      ),
-    );
+    await _stockRepository.mettreAJour(stock.copyWith(quantite: 0));
   }
 
   // ============================================================
   // VERIFIER SI L'ERREUR EST UN STOCK INSUFFISANT
   // ============================================================
 
-  bool _estStockInsuffisant(
-    ApiException exception,
-  ) {
+  bool _estStockInsuffisant(ApiException exception) {
     if (exception.data is! Map) {
       return false;
     }
 
-    final code =
-        exception.data['code']
-            ?.toString() ??
-        '';
+    final code = exception.data['code']?.toString() ?? '';
 
     return code == 'stock_insuffisant';
   }
@@ -541,18 +482,12 @@ class CommandeSyncService {
   // SYNCHRONISER TOUTES LES COMMANDES EN ATTENTE
   // ============================================================
 
-  Future<CommandeSyncResultat>
-      synchroniserCommandesEnAttente() async {
-    final commandes =
-        await _commandeRepository
-            .obtenirEnAttenteSynchronisation();
+  Future<CommandeSyncResultat> synchroniserCommandesEnAttente() async {
+    final commandes = await _commandeRepository
+        .obtenirEnAttenteSynchronisation();
 
     if (commandes.isEmpty) {
-      return const CommandeSyncResultat(
-        total: 0,
-        reussies: 0,
-        erreurs: 0,
-      );
+      return const CommandeSyncResultat(total: 0, reussies: 0, erreurs: 0);
     }
 
     var reussies = 0;
@@ -560,9 +495,7 @@ class CommandeSyncService {
 
     for (final commande in commandes) {
       try {
-        await synchroniserCommande(
-          commande,
-        );
+        await synchroniserCommande(commande);
 
         reussies++;
       } catch (_) {
@@ -581,16 +514,12 @@ class CommandeSyncService {
   // MARQUER UNE FACTURE EN ATTENTE
   // ============================================================
 
-  Future<void> _marquerEnAttente(
-    Commande commande,
-    String message,
-  ) async {
+  Future<void> _marquerEnAttente(Commande commande, String message) async {
     if (commande.id == null) {
       return;
     }
 
-    final commandeActuelle =
-        await _commandeRepository.obtenirParId(
+    final commandeActuelle = await _commandeRepository.obtenirParId(
       commande.id!,
     );
 
@@ -629,19 +558,13 @@ class CommandeSyncService {
     required int? commandeDjangoId,
     required String statut,
   }) async {
-    final db =
-        await DatabaseHelper.obtenirBase();
+    final db = await DatabaseHelper.obtenirBase();
 
     await db.update(
       DatabaseTables.synchronisation,
-      {
-        'commande_django_id': commandeDjangoId,
-        'statut': statut,
-      },
+      {'commande_django_id': commandeDjangoId, 'statut': statut},
       where: 'commande_locale_id = ?',
-      whereArgs: [
-        commandeLocaleId,
-      ],
+      whereArgs: [commandeLocaleId],
     );
   }
 
@@ -649,9 +572,7 @@ class CommandeSyncService {
   // CONVERSION
   // ============================================================
 
-  int? _convertirEnInt(
-    dynamic valeur,
-  ) {
+  int? _convertirEnInt(dynamic valeur) {
     if (valeur == null) {
       return null;
     }
@@ -664,9 +585,7 @@ class CommandeSyncService {
       return valeur.toInt();
     }
 
-    return int.tryParse(
-      valeur.toString(),
-    );
+    return int.tryParse(valeur.toString());
   }
 
   // ============================================================
@@ -702,10 +621,7 @@ class CommandeSyncException implements Exception {
   final String message;
   final Object? cause;
 
-  const CommandeSyncException(
-    this.message, {
-    this.cause,
-  });
+  const CommandeSyncException(this.message, {this.cause});
 
   @override
   String toString() {

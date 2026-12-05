@@ -7,14 +7,12 @@ import '../models/sous_produit.dart';
 import '../repositories/point_vente_repository.dart';
 import '../repositories/stock_repository.dart';
 import '../repositories/sous_produit_repository.dart';
+import '../services/journal_erreurs.dart';
 
 class DetailProduitPage extends StatefulWidget {
   final Produit produit;
 
-  const DetailProduitPage({
-    super.key,
-    required this.produit,
-  });
+  const DetailProduitPage({super.key, required this.produit});
 
   @override
   State<DetailProduitPage> createState() => _DetailProduitPageState();
@@ -29,7 +27,9 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
   static const Color bordureTableau = Color(0xFFEEEEEE);
   static const Color fond = Color(0xFFF7F8FA);
   static const Color blanc = Colors.white;
-  static const Color fondLigneAlternee = Color(0xFFF8F9FA); // Couleur alternée très douce
+  static const Color fondLigneAlternee = Color(
+    0xFFF8F9FA,
+  ); // Couleur alternée très douce
 
   final PointVenteRepository _pointVenteRepository = PointVenteRepository();
   final SousProduitRepository _sousProduitRepository = SousProduitRepository();
@@ -56,9 +56,7 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
       });
 
       final resultats = await Future.wait([
-        _sousProduitRepository.obtenirParProduit(
-          widget.produit.id,
-        ),
+        _sousProduitRepository.obtenirParProduit(widget.produit.id),
         _pointVenteRepository.obtenirTous(),
         _stockRepository.obtenirTous(),
       ]);
@@ -71,7 +69,14 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
         _stocks = resultats[2] as List<Stock>;
         _chargement = false;
       });
-    } catch (e) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'chargement_detail_produit',
+        service: 'détail produit et stocks',
+        erreur: e,
+        stackTrace: st,
+        contexte: {'produit_id': widget.produit.id},
+      );
       if (!mounted) return;
 
       setState(() {
@@ -81,10 +86,7 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
     }
   }
 
-  int _obtenirQuantite(
-    int sousProduitId,
-    int pointVenteId,
-  ) {
+  int _obtenirQuantite(int sousProduitId, int pointVenteId) {
     for (final stock in _stocks) {
       if (stock.sousProduitId == sousProduitId &&
           stock.pointDeVenteId == pointVenteId) {
@@ -123,19 +125,12 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
     return Scaffold(
       backgroundColor: fond,
       body: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          32,
-          28,
-          32,
-          28,
-        ),
+        padding: const EdgeInsets.fromLTRB(32, 28, 32, 28),
         child: Column(
           children: [
             _construireEntete(),
             const SizedBox(height: 28),
-            Expanded(
-              child: _construireContenu(),
-            ),
+            Expanded(child: _construireContenu()),
           ],
         ),
       ),
@@ -158,9 +153,7 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
           ),
           style: IconButton.styleFrom(
             backgroundColor: blanc,
-            side: const BorderSide(
-              color: bordure,
-            ),
+            side: const BorderSide(color: bordure),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
             ),
@@ -190,10 +183,7 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
                 spacing: 20,
                 runSpacing: 4,
                 children: [
-                  _informationProduit(
-                    'Code',
-                    widget.produit.nom,
-                  ),
+                  _informationProduit('Code', widget.produit.nom),
                   _informationProduit(
                     'Prix',
                     '${_formaterPrix(widget.produit.prixActuel)} FCFA',
@@ -209,16 +199,11 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
         IconButton(
           onPressed: _chargerDonnees,
           tooltip: 'Actualiser',
-          icon: const Icon(
-            Icons.refresh_rounded,
-            size: 21,
-          ),
+          icon: const Icon(Icons.refresh_rounded, size: 21),
           color: secondaire,
           style: IconButton.styleFrom(
             backgroundColor: blanc,
-            side: const BorderSide(
-              color: bordure,
-            ),
+            side: const BorderSide(color: bordure),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
             ),
@@ -228,20 +213,11 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
     );
   }
 
-  Widget _informationProduit(
-    String libelle,
-    String valeur,
-  ) {
+  Widget _informationProduit(String libelle, String valeur) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          '$libelle : ',
-          style: const TextStyle(
-            fontSize: 14,
-            color: muet,
-          ),
-        ),
+        Text('$libelle : ', style: const TextStyle(fontSize: 14, color: muet)),
         Text(
           valeur,
           style: const TextStyle(
@@ -256,11 +232,7 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
 
   Widget _construireContenu() {
     if (_chargement) {
-      return const Center(
-        child: CircularProgressIndicator(
-          color: primaire,
-        ),
-      );
+      return const Center(child: CircularProgressIndicator(color: primaire));
     }
 
     if (_erreur != null) {
@@ -287,10 +259,7 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
             Text(
               _erreur!,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                color: muet,
-              ),
+              style: const TextStyle(fontSize: 13, color: muet),
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
@@ -317,9 +286,7 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
           decoration: BoxDecoration(
             color: blanc,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: const Color(0xFFE5E5EA),
-            ),
+            border: Border.all(color: const Color(0xFFE5E5EA)),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: 0.025),
@@ -337,9 +304,7 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
               child: SingleChildScrollView(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: _construireTableau(
-                    largeurDisponible,
-                  ),
+                  child: _construireTableau(largeurDisponible),
                 ),
               ),
             ),
@@ -362,70 +327,48 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
         defaultVerticalAlignment: TableCellVerticalAlignment.middle,
         columnWidths: _construireLargeursColonnes(),
         border: const TableBorder(
-          horizontalInside: BorderSide(
-            color: bordureTableau,
-            width: 1,
-          ),
+          horizontalInside: BorderSide(color: bordureTableau, width: 1),
         ),
         children: [
           TableRow(
-            decoration: const BoxDecoration(
-              color: primaire,
-            ),
+            decoration: const BoxDecoration(color: primaire),
             children: [
               _celluleEntete('Code'),
               _celluleEntete('Couleur'),
               _celluleEntete('Pointure'),
               ..._pointsVente.map(
-                (pointVente) => _celluleEntete(
-                  _nomPointVente(pointVente),
-                ),
+                (pointVente) => _celluleEntete(_nomPointVente(pointVente)),
               ),
             ],
           ),
-          ..._sousProduits.asMap().entries.map(
-            (entry) {
-              final index = entry.key;
-              final sousProduit = entry.value;
+          ..._sousProduits.asMap().entries.map((entry) {
+            final index = entry.key;
+            final sousProduit = entry.value;
 
-              // Alternance de couleur : pair = blanc, impair = fondLigneAlternée
-              final couleurFond = index.isEven ? blanc : fondLigneAlternee;
+            // Alternance de couleur : pair = blanc, impair = fondLigneAlternée
+            final couleurFond = index.isEven ? blanc : fondLigneAlternee;
 
-              return TableRow(
-                decoration: BoxDecoration(
-                  color: couleurFond,
+            return TableRow(
+              decoration: BoxDecoration(color: couleurFond),
+              children: [
+                _celluleValeur(
+                  sousProduit.identifiant,
+                  gras: true,
+                  couleurFond: couleurFond,
                 ),
-                children: [
-                  _celluleValeur(
-                    sousProduit.identifiant,
-                    gras: true,
-                    couleurFond: couleurFond,
-                  ),
-                  _celluleValeur(
-                    sousProduit.couleur,
-                    couleurFond: couleurFond,
-                  ),
-                  _celluleValeur(
-                    sousProduit.pointure,
-                    couleurFond: couleurFond,
-                  ),
-                  ..._pointsVente.map(
-                    (pointVente) {
-                      final quantite = _obtenirQuantite(
-                        sousProduit.id,
-                        pointVente.id,
-                      );
+                _celluleValeur(sousProduit.couleur, couleurFond: couleurFond),
+                _celluleValeur(sousProduit.pointure, couleurFond: couleurFond),
+                ..._pointsVente.map((pointVente) {
+                  final quantite = _obtenirQuantite(
+                    sousProduit.id,
+                    pointVente.id,
+                  );
 
-                      return _celluleQuantite(
-                        quantite,
-                        couleurFond: couleurFond,
-                      );
-                    },
-                  ),
-                ],
-              );
-            },
-          ),
+                  return _celluleQuantite(quantite, couleurFond: couleurFond);
+                }),
+              ],
+            );
+          }),
         ],
       ),
     );
@@ -447,13 +390,8 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
 
   Widget _celluleEntete(String valeur) {
     return Container(
-      constraints: const BoxConstraints(
-        minHeight: 62,
-      ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 12,
-      ),
+      constraints: const BoxConstraints(minHeight: 62),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       alignment: Alignment.center,
       child: Text(
         valeur,
@@ -475,13 +413,8 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
     Color couleurFond = blanc,
   }) {
     return Container(
-      constraints: const BoxConstraints(
-        minHeight: 68,
-      ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 14,
-      ),
+      constraints: const BoxConstraints(minHeight: 68),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
       alignment: Alignment.center,
       color: couleurFond,
       child: Text(
@@ -498,18 +431,10 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
     );
   }
 
-  Widget _celluleQuantite(
-    int quantite, {
-    Color couleurFond = blanc,
-  }) {
+  Widget _celluleQuantite(int quantite, {Color couleurFond = blanc}) {
     return Container(
-      constraints: const BoxConstraints(
-        minHeight: 68,
-      ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 14,
-      ),
+      constraints: const BoxConstraints(minHeight: 68),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
       alignment: Alignment.center,
       color: couleurFond,
       child: Text(
@@ -532,19 +457,13 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
       decoration: BoxDecoration(
         color: blanc,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0xFFE5E5EA),
-        ),
+        border: Border.all(color: const Color(0xFFE5E5EA)),
       ),
       child: const Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              Icons.layers_outlined,
-              size: 48,
-              color: Color(0xFFB0B0B5),
-            ),
+            Icon(Icons.layers_outlined, size: 48, color: Color(0xFFB0B0B5)),
             SizedBox(height: 14),
             Text(
               'Aucun sous-produit disponible',
@@ -559,10 +478,7 @@ class _DetailProduitPageState extends State<DetailProduitPage> {
             Text(
               'Ce produit ne possède encore aucun sous-produit.',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                color: muet,
-                fontSize: 14,
-              ),
+              style: TextStyle(color: muet, fontSize: 14),
             ),
           ],
         ),

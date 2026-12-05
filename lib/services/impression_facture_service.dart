@@ -1,4 +1,3 @@
-
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -206,7 +205,8 @@ class ImpressionFactureService {
     for (final printer in imprimantes) {
       final nom = printer.name.toLowerCase();
 
-      final correspond = nom.contains('xp-80ts') ||
+      final correspond =
+          nom.contains('xp-80ts') ||
           nom.contains('xp 80ts') ||
           nom.contains('xprinter');
 
@@ -231,10 +231,7 @@ class ImpressionFactureService {
     }
 
     final document = pw.Document(
-      theme: pw.ThemeData.withFont(
-        base: _policeNormale!,
-        bold: _policeGrasse!,
-      ),
+      theme: pw.ThemeData.withFont(base: _policeNormale!, bold: _policeGrasse!),
     );
 
     final format = PdfPageFormat(
@@ -247,10 +244,8 @@ class ImpressionFactureService {
       pw.Page(
         pageFormat: format,
         margin: const pw.EdgeInsets.symmetric(
-          horizontal:
-              ConfigurationFacture.margeHorizontale * PdfPageFormat.mm,
-          vertical:
-              ConfigurationFacture.margeVerticale * PdfPageFormat.mm,
+          horizontal: ConfigurationFacture.margeHorizontale * PdfPageFormat.mm,
+          vertical: ConfigurationFacture.margeVerticale * PdfPageFormat.mm,
         ),
         build: (context) => _construireTicket(
           session: session,
@@ -266,8 +261,9 @@ class ImpressionFactureService {
 
     return Printing.directPrintPdf(
       printer: imprimante,
-      name: 'Facture ${commande.idLocal}',
+      name: 'Reçu de paiement ${commande.idLocal}',
       format: format,
+      // Le pilote Xprinter gère lui-même la largeur utile du rouleau 80 mm.
       usePrinterSettings: true,
       forceCustomPrintPaper: true,
       onLayout: (pageFormat) async => document.save(),
@@ -278,25 +274,21 @@ class ImpressionFactureService {
   // CALCUL DE LA HAUTEUR DU TICKET
   // ----------------------------------------------------------
 
-  static double _calculerHauteur(
-    List<LigneFactureImpression> lignes,
-  ) {
+  static double _calculerHauteur(List<LigneFactureImpression> lignes) {
     double hauteur = ConfigurationFacture.hauteurInitiale;
 
     for (final ligne in lignes) {
       final longueur = ligne.designation.length;
 
-      final lignesDesignation = (longueur /
-              ConfigurationFacture.caracteresParLigne)
-          .ceil()
-          .clamp(
+      final lignesDesignation =
+          (longueur / ConfigurationFacture.caracteresParLigne).ceil().clamp(
             1,
             ConfigurationFacture.nombreMaximumLignes,
           );
 
-      hauteur += ConfigurationFacture.hauteurBaseArticle +
-          (lignesDesignation *
-              ConfigurationFacture.hauteurLigneDesignation);
+      hauteur +=
+          ConfigurationFacture.hauteurBaseArticle +
+          (lignesDesignation * ConfigurationFacture.hauteurLigneDesignation);
     }
 
     return hauteur;
@@ -319,7 +311,6 @@ class ImpressionFactureService {
       crossAxisAlignment: pw.CrossAxisAlignment.stretch,
       children: [
         // DATE
-
         pw.Align(
           alignment: pw.Alignment.centerRight,
           child: pw.Text(
@@ -331,15 +322,12 @@ class ImpressionFactureService {
           ),
         ),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceApresDate,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceApresDate),
 
         // TITRE
-
         pw.Center(
           child: pw.Text(
-            'Facture',
+            'Reçu de paiement',
             style: pw.TextStyle(
               font: _policeGrasse,
               fontSize: ConfigurationFacture.tailleTitre,
@@ -347,12 +335,9 @@ class ImpressionFactureService {
           ),
         ),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceApresTitre,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceApresTitre),
 
         // BOUTIQUE ET CLIENT
-
         pw.Row(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
@@ -367,45 +352,30 @@ class ImpressionFactureService {
               ),
             ),
 
-            pw.SizedBox(
-              width: ConfigurationFacture.espaceEntreColonnes,
-            ),
+            pw.SizedBox(width: ConfigurationFacture.espaceEntreColonnes),
 
             pw.Expanded(
               child: _construireColonneInformation(
                 titre: 'Client',
-                lignes: [
-                  commande.nom,
-                  commande.telephone,
-                ],
+                lignes: [commande.nom, commande.telephone],
               ),
             ),
           ],
         ),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceApresInformations,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceApresInformations),
 
-        pw.Divider(
-          color: PdfColors.grey600,
-          thickness: 0.7,
-        ),
+        pw.Divider(color: PdfColors.grey600, thickness: 0.7),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceAvantTableau,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceAvantTableau),
 
         // TABLEAU DES ARTICLES
-
         pw.Table(
           columnWidths: {
             0: const pw.FlexColumnWidth(
               ConfigurationFacture.largeurDesignation,
             ),
-            1: const pw.FlexColumnWidth(
-              ConfigurationFacture.largeurQuantite,
-            ),
+            1: const pw.FlexColumnWidth(ConfigurationFacture.largeurQuantite),
             2: const pw.FlexColumnWidth(
               ConfigurationFacture.largeurMontantTableau,
             ),
@@ -441,12 +411,9 @@ class ImpressionFactureService {
           ],
         ),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceApresTableau,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceApresTableau),
 
         // MONTANT ET REMISE SUR LA MÊME LIGNE
-
         pw.Row(
           mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
           children: [
@@ -475,11 +442,8 @@ class ImpressionFactureService {
         ),
 
         // LIVRAISON : AFFICHÉE UNIQUEMENT SI SUPÉRIEURE À 0
-
         if (livraison > 0) ...[
-          pw.SizedBox(
-            height: ConfigurationFacture.espaceEntreLignesMontant,
-          ),
+          pw.SizedBox(height: ConfigurationFacture.espaceEntreLignesMontant),
           _ligneMontant(
             'Livraison',
             livraison,
@@ -487,17 +451,11 @@ class ImpressionFactureService {
           ),
         ],
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceAvantTotal,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceAvantTotal),
 
-        pw.Divider(
-          color: PdfColors.grey600,
-          thickness: 0.7,
-        ),
+        pw.Divider(color: PdfColors.grey600, thickness: 0.7),
 
         // TOTAL
-
         pw.Align(
           alignment: pw.Alignment.centerRight,
           child: pw.Text(
@@ -509,23 +467,14 @@ class ImpressionFactureService {
           ),
         ),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceApresTotal,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceApresTotal),
 
-        pw.Divider(
-          color: PdfColors.grey400,
-          thickness: 0.5,
-        ),
+        pw.Divider(color: PdfColors.grey400, thickness: 0.5),
 
         // PIED DE FACTURE
-
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceAvantPied,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceAvantPied),
 
         // ASSISTANCE
-
         pw.Text(
           "Merci d'avoir choisi Kirikoubf ! "
           "Pour toute question, n'hésitez pas à contacter "
@@ -539,12 +488,9 @@ class ImpressionFactureService {
           ),
         ),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceEntreAssistance,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceEntreAssistance),
 
         // RETOURS ET ÉCHANGES
-
         pw.Text(
           'Les retours et échanges sont acceptés dans un délai '
           'de 24 heures après la réception du colis, '
@@ -557,12 +503,9 @@ class ImpressionFactureService {
           ),
         ),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceEntreRetours,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceEntreRetours),
 
         // AU REVOIR
-
         pw.Center(
           child: pw.Text(
             'Au revoir et à bientôt !',
@@ -575,12 +518,9 @@ class ImpressionFactureService {
           ),
         ),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceAvantCopyright,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceAvantCopyright),
 
         // COPYRIGHT
-
         pw.Center(
           child: pw.Text(
             '©2025 Kirikoubf. Tous droits réservés.',
@@ -616,9 +556,7 @@ class ImpressionFactureService {
           ),
         ),
 
-        pw.SizedBox(
-          height: ConfigurationFacture.espaceTitreInformation,
-        ),
+        pw.SizedBox(height: ConfigurationFacture.espaceTitreInformation),
 
         ...lignes
             .where((ligne) => ligne.trim().isNotEmpty)
@@ -647,9 +585,7 @@ class ImpressionFactureService {
 
   static pw.Widget _celluleEntete(String texte) {
     return pw.Container(
-      decoration: const pw.BoxDecoration(
-        color: PdfColors.black,
-      ),
+      decoration: const pw.BoxDecoration(color: PdfColors.black),
       padding: const pw.EdgeInsets.symmetric(
         vertical: ConfigurationFacture.margeVerticaleEntete,
         horizontal: ConfigurationFacture.margeHorizontaleCellule,
@@ -694,20 +630,13 @@ class ImpressionFactureService {
   // LIGNE DES MONTANTS
   // ----------------------------------------------------------
 
-  static pw.Widget _ligneMontant(
-    String libelle,
-    num valeur,
-    double taille,
-  ) {
+  static pw.Widget _ligneMontant(String libelle, num valeur, double taille) {
     return pw.Align(
       alignment: pw.Alignment.centerRight,
       child: pw.Text(
         '$libelle : ${_formaterMontant(valeur)} FCFA',
         textAlign: pw.TextAlign.right,
-        style: pw.TextStyle(
-          font: _policeNormale,
-          fontSize: taille,
-        ),
+        style: pw.TextStyle(font: _policeNormale, fontSize: taille),
       ),
     );
   }

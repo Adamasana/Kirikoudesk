@@ -1,18 +1,14 @@
-
 import 'package:flutter/material.dart';
 
 import '../models/produit.dart';
 import '../repositories/produit_repository.dart';
+import '../services/journal_erreurs.dart';
 import 'detail_produit_page.dart';
 
 class ProduitPage extends StatefulWidget {
-  final Future<Map<String, int>?> Function()?
-      onSynchronisationIncrementale;
+  final Future<Map<String, int>?> Function()? onSynchronisationIncrementale;
 
-  const ProduitPage({
-    super.key,
-    this.onSynchronisationIncrementale,
-  });
+  const ProduitPage({super.key, this.onSynchronisationIncrementale});
 
   @override
   State<ProduitPage> createState() => _ProduitPageState();
@@ -27,11 +23,9 @@ class _ProduitPageState extends State<ProduitPage> {
   static const Color fond = Color(0xFFF7F8FA);
   static const Color blanc = Colors.white;
 
-  final ProduitRepository _produitRepository =
-      ProduitRepository();
+  final ProduitRepository _produitRepository = ProduitRepository();
 
-  final TextEditingController _rechercheController =
-      TextEditingController();
+  final TextEditingController _rechercheController = TextEditingController();
 
   List<Produit> _produits = [];
 
@@ -72,8 +66,7 @@ class _ProduitPageState extends State<ProduitPage> {
         });
       }
 
-      final produits =
-          await _produitRepository.obtenirTous();
+      final produits = await _produitRepository.obtenirTous();
 
       if (!mounted) return;
 
@@ -81,7 +74,13 @@ class _ProduitPageState extends State<ProduitPage> {
         _produits = produits;
         _chargement = false;
       });
-    } catch (e) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'chargement_produits',
+        service: 'catalogue produits',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) return;
 
       setState(() {
@@ -96,8 +95,7 @@ class _ProduitPageState extends State<ProduitPage> {
   // ============================================================
 
   Future<void> _synchroniser() async {
-    final synchroniser =
-        widget.onSynchronisationIncrementale;
+    final synchroniser = widget.onSynchronisationIncrementale;
 
     if (synchroniser == null || _synchronisationEnCours) {
       return;
@@ -115,9 +113,7 @@ class _ProduitPageState extends State<ProduitPage> {
       if (resultat == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text(
-              'Une synchronisation est déjà en cours.',
-            ),
+            content: Text('Une synchronisation est déjà en cours.'),
           ),
         );
 
@@ -140,14 +136,18 @@ class _ProduitPageState extends State<ProduitPage> {
           backgroundColor: Colors.green.shade700,
         ),
       );
-    } catch (e) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'synchronisation_incrementale',
+        service: 'page produits',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Échec de la synchronisation : $e',
-          ),
+          content: Text('Échec de la synchronisation : $e'),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -165,8 +165,7 @@ class _ProduitPageState extends State<ProduitPage> {
   // ============================================================
 
   List<Produit> get _produitsFiltres {
-    final recherche =
-        _rechercheController.text.trim().toLowerCase();
+    final recherche = _rechercheController.text.trim().toLowerCase();
 
     if (recherche.isEmpty) {
       return _produits;
@@ -189,11 +188,7 @@ class _ProduitPageState extends State<ProduitPage> {
 
   void _ouvrirDetail(Produit produit) {
     Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => DetailProduitPage(
-          produit: produit,
-        ),
-      ),
+      MaterialPageRoute(builder: (_) => DetailProduitPage(produit: produit)),
     );
   }
 
@@ -231,9 +226,7 @@ class _ProduitPageState extends State<ProduitPage> {
           children: [
             _construireEntete(),
             const SizedBox(height: 28),
-            Expanded(
-              child: _construireContenu(),
-            ),
+            Expanded(child: _construireContenu()),
           ],
         ),
       ),
@@ -285,57 +278,41 @@ class _ProduitPageState extends State<ProduitPage> {
           height: 48,
           child: TextField(
             controller: _rechercheController,
-            style: const TextStyle(
-              fontSize: 14,
-              color: textePrincipal,
-            ),
+            style: const TextStyle(fontSize: 14, color: textePrincipal),
             decoration: InputDecoration(
               hintText: 'Rechercher',
-              hintStyle: const TextStyle(
-                color: muet,
-                fontSize: 14,
-              ),
+              hintStyle: const TextStyle(color: muet, fontSize: 14),
               prefixIcon: const Icon(
                 Icons.search_rounded,
                 size: 21,
                 color: muet,
               ),
-              suffixIcon:
-                  _rechercheController.text.isNotEmpty
-                      ? IconButton(
-                          onPressed: () {
-                            _rechercheController.clear();
-                          },
-                          icon: const Icon(
-                            Icons.close_rounded,
-                            size: 19,
-                            color: muet,
-                          ),
-                        )
-                      : null,
+              suffixIcon: _rechercheController.text.isNotEmpty
+                  ? IconButton(
+                      onPressed: () {
+                        _rechercheController.clear();
+                      },
+                      icon: const Icon(
+                        Icons.close_rounded,
+                        size: 19,
+                        color: muet,
+                      ),
+                    )
+                  : null,
               filled: true,
               fillColor: blanc,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-              ),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 16),
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(
-                  color: bordure,
-                ),
+                borderSide: const BorderSide(color: bordure),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(
-                  color: bordure,
-                ),
+                borderSide: const BorderSide(color: bordure),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(10),
-                borderSide: const BorderSide(
-                  color: primaire,
-                  width: 1.3,
-                ),
+                borderSide: const BorderSide(color: primaire, width: 1.3),
               ),
             ),
           ),
@@ -347,7 +324,8 @@ class _ProduitPageState extends State<ProduitPage> {
         SizedBox(
           height: 48,
           child: ElevatedButton.icon(
-            onPressed: _synchronisationEnCours ||
+            onPressed:
+                _synchronisationEnCours ||
                     widget.onSynchronisationIncrementale == null
                 ? null
                 : _synchroniser,
@@ -360,29 +338,18 @@ class _ProduitPageState extends State<ProduitPage> {
                       color: blanc,
                     ),
                   )
-                : const Icon(
-                    Icons.sync_rounded,
-                    size: 19,
-                  ),
+                : const Icon(Icons.sync_rounded, size: 19),
             label: Text(
-              _synchronisationEnCours
-                  ? 'Synchronisation...'
-                  : 'Synchroniser',
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
+              _synchronisationEnCours ? 'Synchronisation...' : 'Synchroniser',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
             style: ElevatedButton.styleFrom(
               backgroundColor: primaire,
               foregroundColor: blanc,
-              disabledBackgroundColor:
-                  primaire.withValues(alpha: 0.6),
+              disabledBackgroundColor: primaire.withValues(alpha: 0.6),
               disabledForegroundColor: blanc,
               elevation: 0,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 18,
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
               ),
@@ -399,11 +366,7 @@ class _ProduitPageState extends State<ProduitPage> {
 
   Widget _construireContenu() {
     if (_chargement) {
-      return const Center(
-        child: CircularProgressIndicator(
-          color: primaire,
-        ),
-      );
+      return const Center(child: CircularProgressIndicator(color: primaire));
     }
 
     if (_erreur != null) {
@@ -429,17 +392,12 @@ class _ProduitPageState extends State<ProduitPage> {
             Text(
               _erreur!,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                color: muet,
-              ),
+              style: const TextStyle(fontSize: 13, color: muet),
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: _chargerProduits,
-              icon: const Icon(
-                Icons.refresh_rounded,
-              ),
+              icon: const Icon(Icons.refresh_rounded),
               label: const Text('Réessayer'),
             ),
           ],
@@ -459,9 +417,7 @@ class _ProduitPageState extends State<ProduitPage> {
       decoration: BoxDecoration(
         color: blanc,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0xFFE5E5EA),
-        ),
+        border: Border.all(color: const Color(0xFFE5E5EA)),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.025),
@@ -478,10 +434,7 @@ class _ProduitPageState extends State<ProduitPage> {
               child: SingleChildScrollView(
                 child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: _construireTableau(
-                    produits,
-                    contraintes.maxWidth,
-                  ),
+                  child: _construireTableau(produits, contraintes.maxWidth),
                 ),
               ),
             );
@@ -495,16 +448,12 @@ class _ProduitPageState extends State<ProduitPage> {
   // TABLEAU DES PRODUITS
   // ============================================================
 
-  Widget _construireTableau(
-    List<Produit> produits,
-    double largeurDisponible,
-  ) {
+  Widget _construireTableau(List<Produit> produits, double largeurDisponible) {
     const double largeurMinimum = 820;
 
-    final double largeurTableau =
-        largeurDisponible < largeurMinimum
-            ? largeurMinimum
-            : largeurDisponible;
+    final double largeurTableau = largeurDisponible < largeurMinimum
+        ? largeurMinimum
+        : largeurDisponible;
 
     return SizedBox(
       width: largeurTableau,
@@ -515,16 +464,11 @@ class _ProduitPageState extends State<ProduitPage> {
           2: FlexColumnWidth(1.2),
         },
         border: const TableBorder(
-          horizontalInside: BorderSide(
-            color: bordureTableau,
-            width: 1,
-          ),
+          horizontalInside: BorderSide(color: bordureTableau, width: 1),
         ),
         children: [
           TableRow(
-            decoration: const BoxDecoration(
-              color: primaire,
-            ),
+            decoration: const BoxDecoration(color: primaire),
             children: [
               _celluleEntete('Code'),
               _celluleEntete('Nom'),
@@ -562,9 +506,7 @@ class _ProduitPageState extends State<ProduitPage> {
     return SizedBox(
       height: 50,
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 18,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
         child: Align(
           alignment: Alignment.centerLeft,
           child: Text(
@@ -584,18 +526,13 @@ class _ProduitPageState extends State<ProduitPage> {
   // CELLULE PRODUIT
   // ============================================================
 
-  Widget _celluleProduit(
-    String valeur, {
-    required VoidCallback onTap,
-  }) {
+  Widget _celluleProduit(String valeur, {required VoidCallback onTap}) {
     return InkWell(
       onTap: onTap,
       child: SizedBox(
         height: 72,
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 18,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 18),
           child: Align(
             alignment: Alignment.centerLeft,
             child: Text(
@@ -617,8 +554,7 @@ class _ProduitPageState extends State<ProduitPage> {
   // ============================================================
 
   Widget _construireEtatVide() {
-    final rechercheActive =
-        _rechercheController.text.trim().isNotEmpty;
+    final rechercheActive = _rechercheController.text.trim().isNotEmpty;
 
     return Container(
       width: double.infinity,
@@ -626,9 +562,7 @@ class _ProduitPageState extends State<ProduitPage> {
       decoration: BoxDecoration(
         color: blanc,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0xFFE5E5EA),
-        ),
+        border: Border.all(color: const Color(0xFFE5E5EA)),
       ),
       child: Center(
         child: Column(
@@ -656,10 +590,7 @@ class _ProduitPageState extends State<ProduitPage> {
               const SizedBox(height: 6),
               const Text(
                 'Essayez avec un autre terme de recherche.',
-                style: TextStyle(
-                  color: muet,
-                  fontSize: 14,
-                ),
+                style: TextStyle(color: muet, fontSize: 14),
               ),
             ],
           ],

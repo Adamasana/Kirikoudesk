@@ -43,26 +43,11 @@ class _MenuLateralState extends State<MenuLateral> {
   bool _synchronisationEnCours = false;
 
   final List<_ElementMenu> _menus = const [
-    _ElementMenu(
-      titre: 'Dashboard',
-      icone: Icons.dashboard_outlined,
-    ),
-    _ElementMenu(
-      titre: 'Caisse',
-      icone: Icons.point_of_sale_outlined,
-    ),
-    _ElementMenu(
-      titre: 'Factures',
-      icone: Icons.receipt_long_outlined,
-    ),
-    _ElementMenu(
-      titre: 'Produit',
-      icone: Icons.inventory_2_outlined,
-    ),
-    _ElementMenu(
-      titre: 'Inventaire',
-      icone: Icons.qr_code_scanner_outlined,
-    ),
+    _ElementMenu(titre: 'Dashboard', icone: Icons.dashboard_outlined),
+    _ElementMenu(titre: 'Caisse', icone: Icons.point_of_sale_outlined),
+    _ElementMenu(titre: 'Factures', icone: Icons.receipt_long_outlined),
+    _ElementMenu(titre: 'Produit', icone: Icons.inventory_2_outlined),
+    _ElementMenu(titre: 'Inventaire', icone: Icons.qr_code_scanner_outlined),
   ];
 
   @override
@@ -162,8 +147,8 @@ class _MenuLateralState extends State<MenuLateral> {
   @override
   Widget build(BuildContext context) {
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
+      duration: const Duration(seconds: 1),
+      curve: Curves.easeInOutCubic,
       width: widget.menuOuvert ? largeurOuverte : 0,
       height: double.infinity,
       color: Couleurs.primaire,
@@ -191,9 +176,7 @@ class _MenuLateralState extends State<MenuLateral> {
               children: [
                 _construireEntete(),
 
-                Expanded(
-                  child: _construireListeMenus(),
-                ),
+                Expanded(child: _construireListeMenus()),
 
                 _construirePied(),
               ],
@@ -212,18 +195,14 @@ class _MenuLateralState extends State<MenuLateral> {
     return SizedBox(
       height: 75,
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: 16,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
             Container(
               width: 42,
               height: 42,
               decoration: BoxDecoration(
-                color: Couleurs.blanc.withValues(
-                  alpha: 0.12,
-                ),
+                color: Couleurs.blanc.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(10),
               ),
               alignment: Alignment.center,
@@ -265,23 +244,13 @@ class _MenuLateralState extends State<MenuLateral> {
 
   Widget _construireListeMenus() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        10,
-        16,
-        10,
-        10,
-      ),
+      padding: const EdgeInsets.fromLTRB(10, 16, 10, 10),
       child: Column(
         children: List.generate(
           _menus.length,
           (index) => Padding(
-            padding: const EdgeInsets.only(
-              bottom: 5,
-            ),
-            child: _construireElementMenu(
-              index: index,
-              element: _menus[index],
-            ),
+            padding: const EdgeInsets.only(bottom: 5),
+            child: _construireElementMenu(index: index, element: _menus[index]),
           ),
         ),
       ),
@@ -320,9 +289,7 @@ class _MenuLateralState extends State<MenuLateral> {
         },
 
         child: AnimatedContainer(
-          duration: const Duration(
-            milliseconds: 180,
-          ),
+          duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
           height: 50,
           width: double.infinity,
@@ -331,19 +298,17 @@ class _MenuLateralState extends State<MenuLateral> {
             color: estActif
                 ? Couleurs.secondaire
                 : estSurvole
-                    ? Couleurs.hover
-                    : Colors.transparent,
+                ? Couleurs.hover
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
           ),
 
           child: Row(
-            crossAxisAlignment:
-                CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               // ------------------------------------------------
               // ICONE
               // ------------------------------------------------
-
               SizedBox(
                 width: 48,
                 height: 50,
@@ -366,15 +331,11 @@ class _MenuLateralState extends State<MenuLateral> {
                         bottom: 11,
                         child: Container(
                           width: 3,
-                          decoration:
-                              const BoxDecoration(
+                          decoration: const BoxDecoration(
                             color: Couleurs.blanc,
-                            borderRadius:
-                                BorderRadius.only(
-                              topRight:
-                                  Radius.circular(3),
-                              bottomRight:
-                                  Radius.circular(3),
+                            borderRadius: BorderRadius.only(
+                              topRight: Radius.circular(3),
+                              bottomRight: Radius.circular(3),
                             ),
                           ),
                         ),
@@ -388,11 +349,9 @@ class _MenuLateralState extends State<MenuLateral> {
               // ------------------------------------------------
               // TEXTE
               // ------------------------------------------------
-
               Expanded(
                 child: Align(
-                  alignment:
-                      Alignment.centerLeft,
+                  alignment: Alignment.centerLeft,
                   child: Text(
                     element.titre,
                     maxLines: 1,
@@ -401,13 +360,9 @@ class _MenuLateralState extends State<MenuLateral> {
                     style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 14.5,
-                      fontWeight: estActif
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      color:
-                          Couleurs.blanc.withValues(
-                        alpha:
-                            estActif ? 1 : 0.92,
+                      fontWeight: estActif ? FontWeight.w600 : FontWeight.w500,
+                      color: Couleurs.blanc.withValues(
+                        alpha: estActif ? 1 : 0.92,
                       ),
                     ),
                   ),
@@ -428,41 +383,27 @@ class _MenuLateralState extends State<MenuLateral> {
     final nomUtilisateur = _nomUtilisateur();
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(
-        10,
-        10,
-        10,
-        14,
-      ),
+      padding: const EdgeInsets.fromLTRB(10, 10, 10, 14),
       child: Column(
         children: [
           // ----------------------------------------------------
           // SEPARATION
           // ----------------------------------------------------
-
-          Container(
-            height: 1,
-            color: Couleurs.blanc.withValues(
-              alpha: 0.08,
-            ),
-          ),
+          Container(height: 1, color: Couleurs.blanc.withValues(alpha: 0.08)),
 
           const SizedBox(height: 10),
 
           // ----------------------------------------------------
           // UTILISATEUR + SYNCHRONISATION + DECONNEXION
           // ----------------------------------------------------
-
           SizedBox(
             height: 48,
             child: Row(
-              crossAxisAlignment:
-                  CrossAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 // ------------------------------------------------
                 // ICONE UTILISATEUR
                 // ------------------------------------------------
-
                 const SizedBox(
                   width: 38,
                   height: 48,
@@ -478,31 +419,25 @@ class _MenuLateralState extends State<MenuLateral> {
                 // ------------------------------------------------
                 // NOM UTILISATEUR
                 // ------------------------------------------------
-
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.only(
-                      right: 4,
-                    ),
+                    padding: const EdgeInsets.only(right: 4),
                     child: Column(
-                      mainAxisAlignment:
-                          MainAxisAlignment.center,
-                      crossAxisAlignment:
-                          CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
                           _chargementSession
                               ? '...'
                               : nomUtilisateur.isEmpty
-                                  ? 'Utilisateur'
-                                  : nomUtilisateur,
+                              ? 'Utilisateur'
+                              : nomUtilisateur,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 12.5,
-                            fontWeight:
-                                FontWeight.w600,
+                            fontWeight: FontWeight.w600,
                             color: Couleurs.blanc,
                           ),
                         ),
@@ -516,8 +451,7 @@ class _MenuLateralState extends State<MenuLateral> {
                           style: TextStyle(
                             fontFamily: 'Inter',
                             fontSize: 10.5,
-                            fontWeight:
-                                FontWeight.w400,
+                            fontWeight: FontWeight.w400,
                             color: Color(0xB3FFFFFF),
                           ),
                         ),
@@ -529,7 +463,6 @@ class _MenuLateralState extends State<MenuLateral> {
                 // ------------------------------------------------
                 // SYNCHRONISATION
                 // ------------------------------------------------
-
                 SizedBox(
                   width: 38,
                   height: 48,
@@ -543,12 +476,9 @@ class _MenuLateralState extends State<MenuLateral> {
                         ? const SizedBox(
                             width: 18,
                             height: 18,
-                            child:
-                                CircularProgressIndicator(
+                            child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              valueColor:
-                                  AlwaysStoppedAnimation<
-                                      Color>(
+                              valueColor: AlwaysStoppedAnimation<Color>(
                                 Couleurs.blanc,
                               ),
                             ),
@@ -564,7 +494,6 @@ class _MenuLateralState extends State<MenuLateral> {
                 // ------------------------------------------------
                 // DECONNEXION
                 // ------------------------------------------------
-
                 SizedBox(
                   width: 38,
                   height: 48,
@@ -598,8 +527,5 @@ class _ElementMenu {
   final String titre;
   final IconData icone;
 
-  const _ElementMenu({
-    required this.titre,
-    required this.icone,
-  });
+  const _ElementMenu({required this.titre, required this.icone});
 }

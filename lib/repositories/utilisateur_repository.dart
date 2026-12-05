@@ -4,6 +4,8 @@ import '../core/database/database_helper.dart';
 import '../core/database/database_tables.dart';
 import '../models/utilisateur.dart';
 
+void _debugLog(Object? message) {}
+
 class UtilisateurRepository {
   const UtilisateurRepository();
 
@@ -16,10 +18,10 @@ class UtilisateurRepository {
   // ============================================================
 
   Future<List<Utilisateur>> obtenirTous() async {
-    print('');
-    print('============================================================');
-    print('UTILISATEUR REPOSITORY : OBTENIR TOUS');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('UTILISATEUR REPOSITORY : OBTENIR TOUS');
+    _debugLog('============================================================');
 
     final db = await _db;
 
@@ -28,11 +30,9 @@ class UtilisateurRepository {
       orderBy: 'id ASC',
     );
 
-    print('Nombre utilisateurs locaux : ${resultats.length}');
+    _debugLog('Nombre utilisateurs locaux : ${resultats.length}');
 
-    return resultats
-        .map((map) => Utilisateur.fromMap(map))
-        .toList();
+    return resultats.map((map) => Utilisateur.fromMap(map)).toList();
   }
 
   // ============================================================
@@ -40,12 +40,12 @@ class UtilisateurRepository {
   // ============================================================
 
   Future<Utilisateur?> obtenirParIdLocal(int id) async {
-    print('');
-    print('============================================================');
-    print('UTILISATEUR REPOSITORY : RECHERCHE PAR ID LOCAL');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('UTILISATEUR REPOSITORY : RECHERCHE PAR ID LOCAL');
+    _debugLog('============================================================');
 
-    print('ID local recherché : $id');
+    _debugLog('ID local recherché : $id');
 
     final db = await _db;
 
@@ -56,18 +56,18 @@ class UtilisateurRepository {
       limit: 1,
     );
 
-    print('Nombre de résultats : ${resultats.length}');
+    _debugLog('Nombre de résultats : ${resultats.length}');
 
     if (resultats.isEmpty) {
-      print('Aucun utilisateur trouvé avec ID local $id.');
-      print('============================================================');
+      _debugLog('Aucun utilisateur trouvé avec ID local $id.');
+      _debugLog('============================================================');
       return null;
     }
 
-    print('Utilisateur trouvé :');
-    print(resultats.first);
+    _debugLog('Utilisateur trouvé :');
+    _debugLog(resultats.first);
 
-    print('============================================================');
+    _debugLog('============================================================');
 
     return Utilisateur.fromMap(resultats.first);
   }
@@ -77,12 +77,12 @@ class UtilisateurRepository {
   // ============================================================
 
   Future<Utilisateur?> obtenirParUserId(int userId) async {
-    print('');
-    print('============================================================');
-    print('UTILISATEUR REPOSITORY : RECHERCHE PAR USER ID DJANGO');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('UTILISATEUR REPOSITORY : RECHERCHE PAR USER ID DJANGO');
+    _debugLog('============================================================');
 
-    print('User ID Django recherché : $userId');
+    _debugLog('User ID Django recherché : $userId');
 
     final db = await _db;
 
@@ -93,18 +93,18 @@ class UtilisateurRepository {
       limit: 1,
     );
 
-    print('Nombre de résultats : ${resultats.length}');
+    _debugLog('Nombre de résultats : ${resultats.length}');
 
     if (resultats.isEmpty) {
-      print('Aucun utilisateur trouvé.');
-      print('============================================================');
+      _debugLog('Aucun utilisateur trouvé.');
+      _debugLog('============================================================');
       return null;
     }
 
-    print('Utilisateur trouvé :');
-    print(resultats.first);
+    _debugLog('Utilisateur trouvé :');
+    _debugLog(resultats.first);
 
-    print('============================================================');
+    _debugLog('============================================================');
 
     return Utilisateur.fromMap(resultats.first);
   }
@@ -114,31 +114,31 @@ class UtilisateurRepository {
   // ============================================================
 
   Future<Utilisateur?> obtenirParNumero(String numero) async {
-    print('');
-    print('============================================================');
-    print('UTILISATEUR REPOSITORY : RECHERCHE PAR NUMERO');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('UTILISATEUR REPOSITORY : RECHERCHE PAR NUMERO');
+    _debugLog('============================================================');
 
-    print('Numero reçu : "$numero"');
+    _debugLog('Numero reçu : "$numero"');
 
     final db = await _db;
 
-    print('OK : BASE SQLITE RÉCUPÉRÉE.');
+    _debugLog('OK : BASE SQLITE RÉCUPÉRÉE.');
 
     final numeroNettoye = numero.trim();
 
-    print('Numero nettoyé : "$numeroNettoye"');
+    _debugLog('Numero nettoyé : "$numeroNettoye"');
 
     if (numeroNettoye.isEmpty) {
-      print('Numero vide.');
-      print('============================================================');
+      _debugLog('Numero vide.');
+      _debugLog('============================================================');
       return null;
     }
 
-    print('');
-    print('Exécution de la requête SQLite...');
-    print('Table : ${DatabaseTables.utilisateur}');
-    print('WHERE : numero = "$numeroNettoye"');
+    _debugLog('');
+    _debugLog('Exécution de la requête SQLite...');
+    _debugLog('Table : ${DatabaseTables.utilisateur}');
+    _debugLog('WHERE : numero = "$numeroNettoye"');
 
     final resultats = await db.query(
       DatabaseTables.utilisateur,
@@ -147,21 +147,21 @@ class UtilisateurRepository {
       limit: 1,
     );
 
-    print('');
-    print('Requête SQLite terminée.');
-    print('Nombre de résultats : ${resultats.length}');
+    _debugLog('');
+    _debugLog('Requête SQLite terminée.');
+    _debugLog('Nombre de résultats : ${resultats.length}');
 
     if (resultats.isEmpty) {
-      print('Aucun utilisateur local trouvé.');
-      print('============================================================');
+      _debugLog('Aucun utilisateur local trouvé.');
+      _debugLog('============================================================');
       return null;
     }
 
-    print('');
-    print('Utilisateur local trouvé :');
-    print(resultats.first);
+    _debugLog('');
+    _debugLog('Utilisateur local trouvé :');
+    _debugLog(resultats.first);
 
-    print('============================================================');
+    _debugLog('============================================================');
 
     return Utilisateur.fromMap(resultats.first);
   }
@@ -183,65 +183,65 @@ class UtilisateurRepository {
     required int userId,
     required int? boutiqueId,
   }) async {
-    print('');
-    print('============================================================');
-    print('VÉRIFICATION DES CLÉS ÉTRANGÈRES');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('VÉRIFICATION DES CLÉS ÉTRANGÈRES');
+    _debugLog('============================================================');
 
-    print('user_id Django   : $userId');
-    print('boutique_id local: $boutiqueId');
+    _debugLog('user_id Django   : $userId');
+    _debugLog('boutique_id local: $boutiqueId');
 
     // ----------------------------------------------------------
     // Vérification PRAGMA foreign_key_list
     // ----------------------------------------------------------
 
-    print('');
-    print('------------- CONTRAINTES DE LA TABLE UTILISATEUR -------------');
+    _debugLog('');
+    _debugLog(
+      '------------- CONTRAINTES DE LA TABLE UTILISATEUR -------------',
+    );
 
     try {
       final contraintes = await db.rawQuery(
         'PRAGMA foreign_key_list(${DatabaseTables.utilisateur})',
       );
 
-      print('Nombre de contraintes : ${contraintes.length}');
+      _debugLog('Nombre de contraintes : ${contraintes.length}');
 
       for (final contrainte in contraintes) {
-        print(contrainte);
+        _debugLog(contrainte);
       }
     } catch (e) {
-      print('Impossible de lire les contraintes : $e');
+      _debugLog('Impossible de lire les contraintes : $e');
     }
 
     // ----------------------------------------------------------
     // Vérification des tables existantes
     // ----------------------------------------------------------
 
-    print('');
-    print('------------- TABLES SQLITE -------------');
+    _debugLog('');
+    _debugLog('------------- TABLES SQLITE -------------');
 
     try {
-      final tables = await db.rawQuery(
-        '''
+      final tables = await db.rawQuery('''
         SELECT name
         FROM sqlite_master
         WHERE type = 'table'
         ORDER BY name
-        ''',
-      );
+        ''');
 
       for (final table in tables) {
-        print(table['name']);
+        _debugLog(table['name']);
       }
     } catch (e) {
-      print('Erreur récupération tables : $e');
+      _debugLog('Erreur récupération tables : $e');
     }
 
     // ----------------------------------------------------------
     // Vérification user_id
     // ----------------------------------------------------------
 
-    print('');
-    print('------------- VÉRIFICATION USER_ID = $userId -------------');
+    _debugLog('');
+    _debugLog('------------- VÉRIFICATION USER_ID = $userId -------------');
 
     try {
       final utilisateurs = await db.rawQuery(
@@ -254,34 +254,34 @@ class UtilisateurRepository {
         [userId],
       );
 
-      print(
+      _debugLog(
         'Résultat recherche user_id = $userId : '
         '${utilisateurs.length}',
       );
 
       if (utilisateurs.isNotEmpty) {
-        print(utilisateurs.first);
+        _debugLog(utilisateurs.first);
       } else {
-        print(
+        _debugLog(
           'AUCUNE ligne utilisateur locale avec '
           'user_id = $userId.',
         );
       }
     } catch (e) {
-      print('Erreur vérification user_id : $e');
+      _debugLog('Erreur vérification user_id : $e');
     }
 
     // ----------------------------------------------------------
     // Vérification boutique_id
     // ----------------------------------------------------------
 
-    print('');
-    print(
+    _debugLog('');
+    _debugLog(
       '------------- VÉRIFICATION BOUTIQUE_ID = $boutiqueId -------------',
     );
 
     if (boutiqueId == null) {
-      print('boutiqueId est NULL.');
+      _debugLog('boutiqueId est NULL.');
     } else {
       try {
         final equipes = await db.rawQuery(
@@ -294,21 +294,21 @@ class UtilisateurRepository {
           [boutiqueId],
         );
 
-        print(
+        _debugLog(
           'Résultat recherche equipe.id = $boutiqueId : '
           '${equipes.length}',
         );
 
         if (equipes.isNotEmpty) {
-          print(equipes.first);
+          _debugLog(equipes.first);
         } else {
-          print(
+          _debugLog(
             'AUCUNE ligne equipe locale avec '
             'id = $boutiqueId.',
           );
         }
       } catch (e) {
-        print('Erreur vérification equipe : $e');
+        _debugLog('Erreur vérification equipe : $e');
       }
     }
 
@@ -316,23 +316,21 @@ class UtilisateurRepository {
     // Vérification PRAGMA foreign_keys
     // ----------------------------------------------------------
 
-    print('');
-    print('------------- SQLITE FOREIGN KEYS -------------');
+    _debugLog('');
+    _debugLog('------------- SQLITE FOREIGN KEYS -------------');
 
     try {
-      final foreignKeys = await db.rawQuery(
-        'PRAGMA foreign_keys',
-      );
+      final foreignKeys = await db.rawQuery('PRAGMA foreign_keys');
 
-      print(foreignKeys);
+      _debugLog(foreignKeys);
     } catch (e) {
-      print('Erreur PRAGMA foreign_keys : $e');
+      _debugLog('Erreur PRAGMA foreign_keys : $e');
     }
 
-    print('');
-    print('============================================================');
-    print('FIN VÉRIFICATION DES CLÉS ÉTRANGÈRES');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('FIN VÉRIFICATION DES CLÉS ÉTRANGÈRES');
+    _debugLog('============================================================');
   }
 
   // ============================================================
@@ -348,26 +346,26 @@ class UtilisateurRepository {
     required String post,
     required String? numero,
   }) async {
-    print('');
-    print('============================================================');
-    print('UTILISATEUR REPOSITORY : DÉBUT ENREGISTREMENT');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('UTILISATEUR REPOSITORY : DÉBUT ENREGISTREMENT');
+    _debugLog('============================================================');
 
-    print('userId      : $userId');
-    print('boutiqueId  : $boutiqueId');
-    print('telephone   : $telephone');
-    print('adresse     : $adresse');
-    print('statut      : $statut');
-    print('post        : $post');
-    print('numero      : $numero');
+    _debugLog('userId      : $userId');
+    _debugLog('boutiqueId  : $boutiqueId');
+    _debugLog('telephone   : $telephone');
+    _debugLog('adresse     : $adresse');
+    _debugLog('statut      : $statut');
+    _debugLog('post        : $post');
+    _debugLog('numero      : $numero');
 
-    print('');
-    print('------------- RÉCUPÉRATION BASE SQLITE -------------');
+    _debugLog('');
+    _debugLog('------------- RÉCUPÉRATION BASE SQLITE -------------');
 
     final db = await _db;
 
-    print('OK : BASE SQLITE RÉCUPÉRÉE.');
-    print('Database : $db');
+    _debugLog('OK : BASE SQLITE RÉCUPÉRÉE.');
+    _debugLog('Database : $db');
 
     // ----------------------------------------------------------
     // NUMERO
@@ -375,14 +373,14 @@ class UtilisateurRepository {
 
     final numeroNettoye = numero?.trim();
 
-    print('');
-    print('------------- VALIDATION NUMERO -------------');
-    print('Numero original : $numero');
-    print('Numero nettoyé  : "$numeroNettoye"');
+    _debugLog('');
+    _debugLog('------------- VALIDATION NUMERO -------------');
+    _debugLog('Numero original : $numero');
+    _debugLog('Numero nettoyé  : "$numeroNettoye"');
 
     if (numeroNettoye == null || numeroNettoye.isEmpty) {
-      print('');
-      print('ERREUR : NUMERO VIDE.');
+      _debugLog('');
+      _debugLog('ERREUR : NUMERO VIDE.');
 
       throw const UtilisateurRepositoryException(
         'Le numero de l’utilisateur Django est obligatoire '
@@ -390,37 +388,36 @@ class UtilisateurRepository {
       );
     }
 
-    print('Numero valide.');
+    _debugLog('Numero valide.');
 
     // ----------------------------------------------------------
     // RECHERCHE EXISTANT
     // ----------------------------------------------------------
 
-    print('');
-    print('============================================================');
-    print('RECHERCHE UTILISATEUR LOCAL EXISTANT');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('RECHERCHE UTILISATEUR LOCAL EXISTANT');
+    _debugLog('============================================================');
 
-    print('Recherche avec numero : "$numeroNettoye"');
+    _debugLog('Recherche avec numero : "$numeroNettoye"');
 
-    final utilisateurExistant =
-        await obtenirParNumero(numeroNettoye);
+    final utilisateurExistant = await obtenirParNumero(numeroNettoye);
 
-    print('');
-    print('Retour de obtenirParNumero().');
-    print('Utilisateur existant : $utilisateurExistant');
+    _debugLog('');
+    _debugLog('Retour de obtenirParNumero().');
+    _debugLog('Utilisateur existant : $utilisateurExistant');
 
     // ----------------------------------------------------------
     // SI EXISTANT : UPDATE
     // ----------------------------------------------------------
 
     if (utilisateurExistant != null) {
-      print('');
-      print('============================================================');
-      print('UTILISATEUR LOCAL EXISTANT');
-      print('============================================================');
+      _debugLog('');
+      _debugLog('============================================================');
+      _debugLog('UTILISATEUR LOCAL EXISTANT');
+      _debugLog('============================================================');
 
-      print('ID LOCAL : ${utilisateurExistant.id}');
+      _debugLog('ID LOCAL : ${utilisateurExistant.id}');
 
       final donneesMiseAJour = {
         'user_id': userId,
@@ -432,9 +429,9 @@ class UtilisateurRepository {
         'numero': numeroNettoye,
       };
 
-      print('');
-      print('------------- DONNÉES UPDATE -------------');
-      print(donneesMiseAJour);
+      _debugLog('');
+      _debugLog('------------- DONNÉES UPDATE -------------');
+      _debugLog(donneesMiseAJour);
 
       try {
         final nombreModifie = await db.update(
@@ -444,30 +441,35 @@ class UtilisateurRepository {
           whereArgs: [utilisateurExistant.id],
         );
 
-        print('');
-        print('UPDATE TERMINÉ.');
-        print('Nombre de lignes modifiées : $nombreModifie');
+        _debugLog('');
+        _debugLog('UPDATE TERMINÉ.');
+        _debugLog('Nombre de lignes modifiées : $nombreModifie');
       } catch (e, stackTrace) {
-        print('');
-        print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
-        print('ERREUR SQLITE PENDANT UPDATE UTILISATEUR');
-        print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
+        _debugLog('');
+        _debugLog(
+          '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!',
+        );
+        _debugLog('ERREUR SQLITE PENDANT UPDATE UTILISATEUR');
+        _debugLog(
+          '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!',
+        );
 
-        print('Erreur : $e');
+        _debugLog('Erreur : $e');
 
-        print('');
-        print('StackTrace :');
-        print(stackTrace);
+        _debugLog('');
+        _debugLog('StackTrace :');
+        _debugLog(stackTrace);
 
-        print('');
-        print('Données :');
-        print(donneesMiseAJour);
+        _debugLog('');
+        _debugLog('Données :');
+        _debugLog(donneesMiseAJour);
 
         rethrow;
       }
 
-      final utilisateurMisAJour =
-          await obtenirParIdLocal(utilisateurExistant.id);
+      final utilisateurMisAJour = await obtenirParIdLocal(
+        utilisateurExistant.id,
+      );
 
       if (utilisateurMisAJour == null) {
         throw const UtilisateurRepositoryException(
@@ -475,10 +477,10 @@ class UtilisateurRepository {
         );
       }
 
-      print('');
-      print('============================================================');
-      print('UTILISATEUR REPOSITORY : FIN UPDATE');
-      print('============================================================');
+      _debugLog('');
+      _debugLog('============================================================');
+      _debugLog('UTILISATEUR REPOSITORY : FIN UPDATE');
+      _debugLog('============================================================');
 
       return utilisateurMisAJour;
     }
@@ -487,12 +489,12 @@ class UtilisateurRepository {
     // NOUVEL UTILISATEUR
     // ----------------------------------------------------------
 
-    print('');
-    print('============================================================');
-    print('AUCUN UTILISATEUR LOCAL EXISTANT');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('AUCUN UTILISATEUR LOCAL EXISTANT');
+    _debugLog('============================================================');
 
-    print('Création d’un nouvel utilisateur SQLite.');
+    _debugLog('Création d’un nouvel utilisateur SQLite.');
 
     // ----------------------------------------------------------
     // NOUVEAU : DIAGNOSTIC FOREIGN KEY
@@ -518,61 +520,58 @@ class UtilisateurRepository {
       'numero': numeroNettoye,
     };
 
-    print('');
-    print('------------- DONNÉES INSERT -------------');
-    print(donneesInsertion);
+    _debugLog('');
+    _debugLog('------------- DONNÉES INSERT -------------');
+    _debugLog(donneesInsertion);
 
     // ----------------------------------------------------------
     // INSERT
     // ----------------------------------------------------------
 
-    print('');
-    print('------------- INSERT SQLITE -------------');
-    print('Insertion en cours...');
+    _debugLog('');
+    _debugLog('------------- INSERT SQLITE -------------');
+    _debugLog('Insertion en cours...');
 
     int idLocal;
 
     try {
-      idLocal = await db.insert(
-        DatabaseTables.utilisateur,
-        donneesInsertion,
-      );
+      idLocal = await db.insert(DatabaseTables.utilisateur, donneesInsertion);
 
-      print('');
-      print('INSERT TERMINÉ.');
-      print('ID LOCAL CRÉÉ : $idLocal');
+      _debugLog('');
+      _debugLog('INSERT TERMINÉ.');
+      _debugLog('ID LOCAL CRÉÉ : $idLocal');
     } catch (e, stackTrace) {
-      print('');
-      print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
-      print('ERREUR SQLITE PENDANT INSERT UTILISATEUR');
-      print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
+      _debugLog('');
+      _debugLog('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
+      _debugLog('ERREUR SQLITE PENDANT INSERT UTILISATEUR');
+      _debugLog('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
 
-      print('');
-      print('Erreur : $e');
+      _debugLog('');
+      _debugLog('Erreur : $e');
 
-      print('');
-      print('StackTrace :');
-      print(stackTrace);
+      _debugLog('');
+      _debugLog('StackTrace :');
+      _debugLog(stackTrace);
 
-      print('');
-      print('Données envoyées à SQLite :');
-      print(donneesInsertion);
+      _debugLog('');
+      _debugLog('Données envoyées à SQLite :');
+      _debugLog(donneesInsertion);
 
-      print('');
-      print('Table : ${DatabaseTables.utilisateur}');
+      _debugLog('');
+      _debugLog('Table : ${DatabaseTables.utilisateur}');
 
-      print('');
-      print('Colonnes utilisées :');
-      print('user_id');
-      print('boutique_id');
-      print('telephone');
-      print('adresse');
-      print('statut');
-      print('post');
-      print('numero');
+      _debugLog('');
+      _debugLog('Colonnes utilisées :');
+      _debugLog('user_id');
+      _debugLog('boutique_id');
+      _debugLog('telephone');
+      _debugLog('adresse');
+      _debugLog('statut');
+      _debugLog('post');
+      _debugLog('numero');
 
-      print('');
-      print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
+      _debugLog('');
+      _debugLog('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
 
       rethrow;
     }
@@ -581,28 +580,27 @@ class UtilisateurRepository {
     // RELECTURE
     // ----------------------------------------------------------
 
-    print('');
-    print('------------- RELECTURE APRÈS INSERT -------------');
+    _debugLog('');
+    _debugLog('------------- RELECTURE APRÈS INSERT -------------');
 
-    final utilisateur =
-        await obtenirParIdLocal(idLocal);
+    final utilisateur = await obtenirParIdLocal(idLocal);
 
-    print('');
-    print('Utilisateur relu : $utilisateur');
+    _debugLog('');
+    _debugLog('Utilisateur relu : $utilisateur');
 
     if (utilisateur == null) {
-      print('');
-      print('ERREUR : UTILISATEUR INTROUVABLE APRÈS INSERT.');
+      _debugLog('');
+      _debugLog('ERREUR : UTILISATEUR INTROUVABLE APRÈS INSERT.');
 
       throw const UtilisateurRepositoryException(
         'Impossible de récupérer l’utilisateur local après son enregistrement.',
       );
     }
 
-    print('');
-    print('============================================================');
-    print('UTILISATEUR REPOSITORY : FIN INSERT');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('UTILISATEUR REPOSITORY : FIN INSERT');
+    _debugLog('============================================================');
 
     return utilisateur;
   }
@@ -613,38 +611,43 @@ class UtilisateurRepository {
 
   Future<void> enregistrer(Utilisateur utilisateur) async {
     final db = await _db;
-
-    await db.insert(
-      DatabaseTables.utilisateur,
-      utilisateur.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      final updated = await txn.update(
+        DatabaseTables.utilisateur,
+        utilisateur.toMap(),
+        where: 'id = ?',
+        whereArgs: [utilisateur.id],
+      );
+      if (updated == 0) {
+        await txn.insert(DatabaseTables.utilisateur, utilisateur.toMap());
+      }
+    });
   }
 
   // ============================================================
   // ENREGISTRER PLUSIEURS
   // ============================================================
 
-  Future<void> enregistrerPlusieurs(
-    List<Utilisateur> utilisateurs,
-  ) async {
+  Future<void> enregistrerPlusieurs(List<Utilisateur> utilisateurs) async {
     if (utilisateurs.isEmpty) {
       return;
     }
 
     final db = await _db;
 
-    final batch = db.batch();
-
-    for (final utilisateur in utilisateurs) {
-      batch.insert(
-        DatabaseTables.utilisateur,
-        utilisateur.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
-
-    await batch.commit(noResult: true);
+    await db.transaction((txn) async {
+      for (final utilisateur in utilisateurs) {
+        final updated = await txn.update(
+          DatabaseTables.utilisateur,
+          utilisateur.toMap(),
+          where: 'id = ?',
+          whereArgs: [utilisateur.id],
+        );
+        if (updated == 0) {
+          await txn.insert(DatabaseTables.utilisateur, utilisateur.toMap());
+        }
+      }
+    });
   }
 
   // ============================================================
@@ -683,9 +686,7 @@ class UtilisateurRepository {
   Future<int> supprimerTous() async {
     final db = await _db;
 
-    return db.delete(
-      DatabaseTables.utilisateur,
-    );
+    return db.delete(DatabaseTables.utilisateur);
   }
 
   // ============================================================

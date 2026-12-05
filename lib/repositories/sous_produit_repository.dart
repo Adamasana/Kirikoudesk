@@ -20,15 +20,11 @@ class SousProduitRepository {
       orderBy: 'id ASC',
     );
 
-    return resultats
-        .map((map) => SousProduit.fromMap(map))
-        .toList();
+    return resultats.map((map) => SousProduit.fromMap(map)).toList();
   }
 
   /// Récupère les variantes d'un produit.
-  Future<List<SousProduit>> obtenirParProduit(
-    int produitId,
-  ) async {
+  Future<List<SousProduit>> obtenirParProduit(int produitId) async {
     final db = await _db;
 
     final resultats = await db.query(
@@ -38,9 +34,7 @@ class SousProduitRepository {
       orderBy: 'id ASC',
     );
 
-    return resultats
-        .map((map) => SousProduit.fromMap(map))
-        .toList();
+    return resultats.map((map) => SousProduit.fromMap(map)).toList();
   }
 
   /// Récupère un sous-produit grâce à son ID.
@@ -65,9 +59,7 @@ class SousProduitRepository {
   ///
   /// Cet identifiant est particulièrement important pour la
   /// synchronisation avec Django.
-  Future<SousProduit?> obtenirParIdentifiant(
-    String identifiant,
-  ) async {
+  Future<SousProduit?> obtenirParIdentifiant(String identifiant) async {
     final db = await _db;
 
     final resultats = await db.query(
@@ -88,9 +80,7 @@ class SousProduitRepository {
   ///
   /// Le numéro correspond notamment au numéro utilisé par le système
   /// de scan côté Django.
-  Future<SousProduit?> obtenirParNumero(
-    String numero,
-  ) async {
+  Future<SousProduit?> obtenirParNumero(String numero) async {
     final db = await _db;
 
     final resultats = await db.query(
@@ -108,9 +98,7 @@ class SousProduitRepository {
   }
 
   /// Récupère uniquement les sous-produits actifs d'un produit.
-  Future<List<SousProduit>> obtenirActifsParProduit(
-    int produitId,
-  ) async {
+  Future<List<SousProduit>> obtenirActifsParProduit(int produitId) async {
     final db = await _db;
 
     final resultats = await db.query(
@@ -119,58 +107,54 @@ class SousProduitRepository {
         produit_id = ?
         AND actif = ?
       ''',
-      whereArgs: [
-        produitId,
-        'Oui',
-      ],
+      whereArgs: [produitId, 'Oui'],
       orderBy: 'id ASC',
     );
 
-    return resultats
-        .map((map) => SousProduit.fromMap(map))
-        .toList();
+    return resultats.map((map) => SousProduit.fromMap(map)).toList();
   }
 
   /// Enregistre un sous-produit localement.
-  Future<void> enregistrer(
-    SousProduit sousProduit,
-  ) async {
+  Future<void> enregistrer(SousProduit sousProduit) async {
     final db = await _db;
-
-    await db.insert(
-      DatabaseTables.sousProduit,
-      sousProduit.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      final updated = await txn.update(
+        DatabaseTables.sousProduit,
+        sousProduit.toMap(),
+        where: 'id = ?',
+        whereArgs: [sousProduit.id],
+      );
+      if (updated == 0) {
+        await txn.insert(DatabaseTables.sousProduit, sousProduit.toMap());
+      }
+    });
   }
 
   /// Enregistre plusieurs sous-produits.
-  Future<void> enregistrerPlusieurs(
-    List<SousProduit> sousProduits,
-  ) async {
+  Future<void> enregistrerPlusieurs(List<SousProduit> sousProduits) async {
     if (sousProduits.isEmpty) {
       return;
     }
 
     final db = await _db;
 
-    final batch = db.batch();
-
-    for (final sousProduit in sousProduits) {
-      batch.insert(
-        DatabaseTables.sousProduit,
-        sousProduit.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
-
-    await batch.commit(noResult: true);
+    await db.transaction((txn) async {
+      for (final sousProduit in sousProduits) {
+        final updated = await txn.update(
+          DatabaseTables.sousProduit,
+          sousProduit.toMap(),
+          where: 'id = ?',
+          whereArgs: [sousProduit.id],
+        );
+        if (updated == 0) {
+          await txn.insert(DatabaseTables.sousProduit, sousProduit.toMap());
+        }
+      }
+    });
   }
 
   /// Met à jour un sous-produit existant.
-  Future<int> mettreAJour(
-    SousProduit sousProduit,
-  ) async {
+  Future<int> mettreAJour(SousProduit sousProduit) async {
     final db = await _db;
 
     return db.update(
@@ -193,9 +177,7 @@ class SousProduitRepository {
   }
 
   /// Compte les sous-produits d'un produit.
-  Future<int> compterParProduit(
-    int produitId,
-  ) async {
+  Future<int> compterParProduit(int produitId) async {
     final db = await _db;
 
     final resultats = await db.rawQuery(

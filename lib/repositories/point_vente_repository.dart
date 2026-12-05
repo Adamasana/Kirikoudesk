@@ -20,9 +20,7 @@ class PointVenteRepository {
       orderBy: 'ville ASC',
     );
 
-    return resultats
-        .map((map) => PointVente.fromMap(map))
-        .toList();
+    return resultats.map((map) => PointVente.fromMap(map)).toList();
   }
 
   /// Récupère un point de vente par son ID.
@@ -82,41 +80,44 @@ class PointVenteRepository {
   /// Enregistre un point de vente.
   Future<void> enregistrer(PointVente pointVente) async {
     final db = await _db;
-
-    await db.insert(
-      DatabaseTables.pointVente,
-      pointVente.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      final updated = await txn.update(
+        DatabaseTables.pointVente,
+        pointVente.toMap(),
+        where: 'id = ?',
+        whereArgs: [pointVente.id],
+      );
+      if (updated == 0) {
+        await txn.insert(DatabaseTables.pointVente, pointVente.toMap());
+      }
+    });
   }
 
   /// Enregistre plusieurs points de vente.
-  Future<void> enregistrerPlusieurs(
-    List<PointVente> pointsDeVente,
-  ) async {
+  Future<void> enregistrerPlusieurs(List<PointVente> pointsDeVente) async {
     if (pointsDeVente.isEmpty) {
       return;
     }
 
     final db = await _db;
 
-    final batch = db.batch();
-
-    for (final pointVente in pointsDeVente) {
-      batch.insert(
-        DatabaseTables.pointVente,
-        pointVente.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
-
-    await batch.commit(noResult: true);
+    await db.transaction((txn) async {
+      for (final pointVente in pointsDeVente) {
+        final updated = await txn.update(
+          DatabaseTables.pointVente,
+          pointVente.toMap(),
+          where: 'id = ?',
+          whereArgs: [pointVente.id],
+        );
+        if (updated == 0) {
+          await txn.insert(DatabaseTables.pointVente, pointVente.toMap());
+        }
+      }
+    });
   }
 
   /// Met à jour un point de vente.
-  Future<int> mettreAJour(
-    PointVente pointVente,
-  ) async {
+  Future<int> mettreAJour(PointVente pointVente) async {
     final db = await _db;
 
     return db.update(
@@ -142,12 +143,10 @@ class PointVenteRepository {
   Future<int> compter() async {
     final db = await _db;
 
-    final resultats = await db.rawQuery(
-      '''
+    final resultats = await db.rawQuery('''
       SELECT COUNT(*) AS total
       FROM ${DatabaseTables.pointVente}
-      ''',
-    );
+      ''');
 
     return Sqflite.firstIntValue(resultats) ?? 0;
   }

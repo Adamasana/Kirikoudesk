@@ -1,8 +1,10 @@
-
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../session_expiree.dart';
+import '../journal_erreurs.dart';
+import 'dart:async';
 
 class ApiClient {
   // ============================================================
@@ -26,14 +28,12 @@ class ApiClient {
 
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://127.0.0.1:8000/api/desktop',
+    defaultValue: 'https://kirikoubf.com/api/desktop',
   );
 
   final http.Client _client;
 
-  ApiClient({
-    http.Client? client,
-  }) : _client = client ?? http.Client();
+  ApiClient({http.Client? client}) : _client = client ?? http.Client();
 
   // ============================================================
   // CONSTRUIRE URL
@@ -48,11 +48,9 @@ class ApiClient {
   // ============================================================
 
   Future<String?> _obtenirToken() async {
-    final preferences =
-        await SharedPreferences.getInstance();
+    final preferences = await SharedPreferences.getInstance();
 
-    final token =
-        preferences.getString('auth_token');
+    final token = preferences.getString('auth_token');
 
     if (token == null || token.isEmpty) {
       return null;
@@ -65,21 +63,16 @@ class ApiClient {
   // HEADERS
   // ============================================================
 
-  Future<Map<String, String>> _headers(
-    String? token,
-  ) async {
-    final tokenEffectif =
-        token ?? await _obtenirToken();
+  Future<Map<String, String>> _headers(String? token) async {
+    final tokenEffectif = token ?? await _obtenirToken();
 
     final headers = <String, String>{
       'Content-Type': 'application/json',
       'Accept': 'application/json',
     };
 
-    if (tokenEffectif != null &&
-        tokenEffectif.isNotEmpty) {
-      headers['Authorization'] =
-          'Token $tokenEffectif';
+    if (tokenEffectif != null && tokenEffectif.isNotEmpty) {
+      headers['Authorization'] = 'Token $tokenEffectif';
     }
 
     return headers;
@@ -89,18 +82,28 @@ class ApiClient {
   // GET
   // ============================================================
 
-  Future<Map<String, dynamic>> get(
-    String chemin, {
-    String? token,
-  }) async {
-    final url = _url(chemin);
-
-    final reponse = await _client.get(
-      url,
-      headers: await _headers(token),
-    );
-
-    return _traiterReponse(reponse);
+  Future<Map<String, dynamic>> get(String chemin, {String? token}) async {
+    try {
+      final url = _url(chemin);
+      final headers = await _headers(token);
+      final reponse = await _client
+          .get(url, headers: headers)
+          .timeout(const Duration(seconds: 20));
+      return await _traiterReponse(
+        reponse,
+        sessionAuthentifiee: headers.containsKey('Authorization'),
+      );
+    } catch (e, st) {
+      unawaited(
+        JournalErreurs.enregistrer(
+          type: 'api',
+          service: 'GET $chemin',
+          erreur: e,
+          stackTrace: st,
+        ),
+      );
+      rethrow;
+    }
   }
 
   // ============================================================
@@ -125,10 +128,7 @@ class ApiClient {
     required int dernierId,
     String? token,
   }) async {
-    return get(
-      '/produits/nouveaux/?dernier_id=$dernierId',
-      token: token,
-    );
+    return get('/produits/nouveaux/?dernier_id=$dernierId', token: token);
   }
 
   // ============================================================
@@ -158,10 +158,7 @@ class ApiClient {
     required int dernierId,
     String? token,
   }) async {
-    return get(
-      '/sous-produits/nouveaux/?dernier_id=$dernierId',
-      token: token,
-    );
+    return get('/sous-produits/nouveaux/?dernier_id=$dernierId', token: token);
   }
 
   // ============================================================
@@ -173,41 +170,38 @@ class ApiClient {
     Map<String, dynamic>? donnees,
     String? token,
   }) async {
-    final url = _url(chemin);
-
-    final headers = await _headers(token);
-
-    final body = donnees == null
-        ? null
-        : jsonEncode(donnees);
-
-    print('');
-    print('============================================================');
-    print('DEBUG API CLIENT POST');
-    print('============================================================');
-    print('URL     : $url');
-    print('Headers : $headers');
-    print('Donnees : $donnees');
-    print('Body    : $body');
-    print('============================================================');
-    print('');
-
-    final reponse = await _client.post(
-      url,
-      headers: headers,
-      body: body,
-    );
-
-    return _traiterReponse(reponse);
+    try {
+      final url = _url(chemin);
+      final headers = await _headers(token);
+      final body = donnees == null ? null : jsonEncode(donnees);
+      final reponse = await _client
+          .post(url, headers: headers, body: body)
+          .timeout(const Duration(seconds: 20));
+      return await _traiterReponse(
+        reponse,
+        sessionAuthentifiee: headers.containsKey('Authorization'),
+      );
+    } catch (e, st) {
+      unawaited(
+        JournalErreurs.enregistrer(
+          type: 'api',
+          service: 'POST $chemin',
+          erreur: e,
+          stackTrace: st,
+        ),
+      );
+      rethrow;
+    }
   }
 
   // ============================================================
   // TRAITER REPONSE
   // ============================================================
 
-  Map<String, dynamic> _traiterReponse(
-    http.Response reponse,
-  ) {
+  Future<Map<String, dynamic>> _traiterReponse(
+    http.Response reponse, {
+    required bool sessionAuthentifiee,
+  }) async {
     dynamic donnees;
 
     // ----------------------------------------------------------
@@ -216,9 +210,7 @@ class ApiClient {
 
     if (reponse.body.isNotEmpty) {
       try {
-        donnees = jsonDecode(
-          reponse.body,
-        );
+        donnees = jsonDecode(reponse.body);
       } catch (_) {
         throw ApiException(
           'La réponse du serveur n’est pas un JSON valide.\n'
@@ -233,24 +225,23 @@ class ApiClient {
     // REPONSE REUSSIE
     // ----------------------------------------------------------
 
-    if (reponse.statusCode >= 200 &&
-        reponse.statusCode < 300) {
+    if (reponse.statusCode >= 200 && reponse.statusCode < 300) {
       if (donnees is Map<String, dynamic>) {
         return donnees;
       }
 
-      return <String, dynamic>{
-        'success': true,
-        'data': donnees,
-      };
+      return <String, dynamic>{'success': true, 'data': donnees};
+    }
+
+    if (reponse.statusCode == 401 && sessionAuthentifiee) {
+      await SessionExpiree.signaler();
     }
 
     // ----------------------------------------------------------
     // REPONSE EN ERREUR
     // ----------------------------------------------------------
 
-    String message =
-        'Erreur serveur (${reponse.statusCode}).';
+    String message = 'Erreur serveur (${reponse.statusCode}).';
 
     if (donnees is Map<String, dynamic>) {
       final erreur =
@@ -260,32 +251,24 @@ class ApiClient {
           donnees['errors'];
 
       if (erreur != null) {
-        if (erreur is Map ||
-            erreur is List) {
+        if (erreur is Map || erreur is List) {
           try {
-            const encoder =
-                JsonEncoder.withIndent('  ');
+            const encoder = JsonEncoder.withIndent('  ');
 
-            message =
-                encoder.convert(erreur);
+            message = encoder.convert(erreur);
           } catch (_) {
-            message =
-                erreur.toString();
+            message = erreur.toString();
           }
         } else {
-          message =
-              erreur.toString();
+          message = erreur.toString();
         }
       } else {
         try {
-          const encoder =
-              JsonEncoder.withIndent('  ');
+          const encoder = JsonEncoder.withIndent('  ');
 
-          message =
-              encoder.convert(donnees);
+          message = encoder.convert(donnees);
         } catch (_) {
-          message =
-              donnees.toString();
+          message = donnees.toString();
         }
       }
     } else if (reponse.body.isNotEmpty) {
@@ -296,11 +279,7 @@ class ApiClient {
     // CONSERVER LA REPONSE COMPLETE DU SERVEUR
     // ----------------------------------------------------------
 
-    throw ApiException(
-      message,
-      reponse.statusCode,
-      data: donnees,
-    );
+    throw ApiException(message, reponse.statusCode, data: donnees);
   }
 
   // ============================================================
@@ -314,11 +293,8 @@ class ApiClient {
     String? token,
   }) async {
     // Vérifier le type d'inventaire.
-    if (typeInventaire != 'total' &&
-        typeInventaire != 'partiel') {
-      throw ArgumentError(
-        'Le type d’inventaire doit être total ou partiel.',
-      );
+    if (typeInventaire != 'total' && typeInventaire != 'partiel') {
+      throw ArgumentError('Le type d’inventaire doit être total ou partiel.');
     }
 
     return post(
@@ -363,11 +339,7 @@ class ApiException implements Exception {
 
   final dynamic data;
 
-  const ApiException(
-    this.message,
-    this.statusCode, {
-    this.data,
-  });
+  const ApiException(this.message, this.statusCode, {this.data});
 
   @override
   String toString() {

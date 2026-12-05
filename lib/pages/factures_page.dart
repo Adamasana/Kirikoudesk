@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/facture.dart';
 import '../repositories/facture_repository.dart';
 import '../services/synchronisation/facture_sync_service.dart';
+import '../services/journal_erreurs.dart';
 import '../theme/couleurs.dart';
 
 class FacturesPage extends StatefulWidget {
@@ -13,17 +14,13 @@ class FacturesPage extends StatefulWidget {
 }
 
 class FacturesPageState extends State<FacturesPage> {
-  final TextEditingController _rechercheController =
-      TextEditingController();
+  final TextEditingController _rechercheController = TextEditingController();
 
-  final ScrollController _tableScrollController =
-      ScrollController();
+  final ScrollController _tableScrollController = ScrollController();
 
-  final FactureRepository _factureRepository =
-      const FactureRepository();
+  final FactureRepository _factureRepository = const FactureRepository();
 
-  final FactureSyncService _factureSyncService =
-      FactureSyncService();
+  final FactureSyncService _factureSyncService = FactureSyncService();
 
   List<Facture> _factures = [];
 
@@ -40,9 +37,7 @@ class FacturesPageState extends State<FacturesPage> {
   void initState() {
     super.initState();
 
-    _rechercheController.addListener(
-      _mettreAJourRecherche,
-    );
+    _rechercheController.addListener(_mettreAJourRecherche);
 
     _chargerFactures();
   }
@@ -51,10 +46,7 @@ class FacturesPageState extends State<FacturesPage> {
   // CHARGEMENT DES FACTURES
   // ============================================================
 
-  
-  Future<void> _chargerFactures({
-    bool lancerSynchronisation = true,
-  }) async {
+  Future<void> _chargerFactures({bool lancerSynchronisation = true}) async {
     if (!mounted) {
       return;
     }
@@ -65,8 +57,7 @@ class FacturesPageState extends State<FacturesPage> {
     });
 
     try {
-      final factures =
-          await _factureRepository.obtenirDerniers30Jours();
+      final factures = await _factureRepository.obtenirDerniers30Jours();
 
       if (!mounted) {
         return;
@@ -81,19 +72,23 @@ class FacturesPageState extends State<FacturesPage> {
       if (lancerSynchronisation) {
         _synchroniserFactures();
       }
-    } catch (e) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'chargement_factures',
+        service: 'factures locales',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) {
         return;
       }
 
       setState(() {
         _chargement = false;
-        _erreur =
-            'Impossible de charger les factures locales.';
+        _erreur = 'Impossible de charger les factures locales.';
       });
     }
   }
-
 
   /// Actualise les factures depuis SQLite et le serveur.
   /// Cette méthode peut être appelée depuis ApplicationPage.
@@ -102,21 +97,17 @@ class FacturesPageState extends State<FacturesPage> {
       return;
     }
 
-    await _chargerFactures(
-      lancerSynchronisation: false,
-    );
+    await _chargerFactures(lancerSynchronisation: false);
 
     if (mounted) {
       await _synchroniserFactures();
     }
   }
 
-
   // ============================================================
   // SYNCHRONISATION
   // ============================================================
 
-  
   Future<void> _synchroniserFactures() async {
     // Si une synchronisation est déjà en cours,
     // attendre sa fin au lieu de l'ignorer.
@@ -143,8 +134,7 @@ class FacturesPageState extends State<FacturesPage> {
     try {
       await _factureSyncService.synchroniser();
 
-      final factures =
-          await _factureRepository.obtenirDerniers30Jours();
+      final factures = await _factureRepository.obtenirDerniers30Jours();
 
       if (!mounted) {
         return;
@@ -153,19 +143,23 @@ class FacturesPageState extends State<FacturesPage> {
       setState(() {
         _factures = factures;
       });
-    } catch (_) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'synchronisation_factures',
+        service: 'factures serveur',
+        erreur: e,
+        stackTrace: st,
+      );
       // On conserve les données locales en cas d'erreur.
     }
   }
-
 
   // ============================================================
   // RECHERCHE
   // ============================================================
 
   void _mettreAJourRecherche() {
-    final nouvelleRecherche =
-        _rechercheController.text.trim();
+    final nouvelleRecherche = _rechercheController.text.trim();
 
     if (nouvelleRecherche == _recherche) {
       return;
@@ -178,14 +172,9 @@ class FacturesPageState extends State<FacturesPage> {
     _rechercherFactures(nouvelleRecherche);
   }
 
-  Future<void> _rechercherFactures(
-    String recherche,
-  ) async {
+  Future<void> _rechercherFactures(String recherche) async {
     try {
-      final factures =
-          await _factureRepository.rechercher(
-        recherche,
-      );
+      final factures = await _factureRepository.rechercher(recherche);
 
       if (!mounted) {
         return;
@@ -195,23 +184,26 @@ class FacturesPageState extends State<FacturesPage> {
         _factures = factures;
         _erreur = null;
       });
-    } catch (_) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'recherche_factures',
+        service: 'filtre factures',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) {
         return;
       }
 
       setState(() {
-        _erreur =
-            'Impossible d’effectuer la recherche.';
+        _erreur = 'Impossible d’effectuer la recherche.';
       });
     }
   }
 
   @override
   void dispose() {
-    _rechercheController.removeListener(
-      _mettreAJourRecherche,
-    );
+    _rechercheController.removeListener(_mettreAJourRecherche);
 
     _rechercheController.dispose();
     _tableScrollController.dispose();
@@ -252,11 +244,9 @@ class FacturesPageState extends State<FacturesPage> {
       return '-';
     }
 
-    final jour =
-        date.day.toString().padLeft(2, '0');
+    final jour = date.day.toString().padLeft(2, '0');
 
-    final mois =
-        date.month.toString().padLeft(2, '0');
+    final mois = date.month.toString().padLeft(2, '0');
 
     return '$jour/$mois/${date.year}';
   }
@@ -266,18 +256,14 @@ class FacturesPageState extends State<FacturesPage> {
   // ============================================================
 
   String _obtenirDateFacture(Facture facture) {
-    return _formaterDate(
-      facture.date ?? facture.dateCreation,
-    );
+    return _formaterDate(facture.date ?? facture.dateCreation);
   }
 
   // ============================================================
   // DETAILS
   // ============================================================
 
-  void _ouvrirDetails(
-    Facture facture,
-  ) {
+  void _ouvrirDetails(Facture facture) {
     showDialog(
       context: context,
       barrierDismissible: true,
@@ -305,20 +291,13 @@ class FacturesPageState extends State<FacturesPage> {
             return SingleChildScrollView(
               physics: const ClampingScrollPhysics(),
               child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: contraintes.maxHeight,
-                ),
+                constraints: BoxConstraints(minHeight: contraintes.maxHeight),
                 child: Padding(
-                  padding: _obtenirPadding(
-                    contraintes.maxWidth,
-                  ),
+                  padding: _obtenirPadding(contraintes.maxWidth),
                   child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.stretch,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _construireEntete(
-                        contraintes.maxWidth,
-                      ),
+                      _construireEntete(contraintes.maxWidth),
                       const SizedBox(height: 24),
                       _construireContenu(),
                     ],
@@ -336,21 +315,13 @@ class FacturesPageState extends State<FacturesPage> {
   // PADDING
   // ============================================================
 
-  EdgeInsets _obtenirPadding(
-    double largeur,
-  ) {
+  EdgeInsets _obtenirPadding(double largeur) {
     if (largeur <= 480) {
-      return const EdgeInsets.symmetric(
-        horizontal: 9,
-        vertical: 12,
-      );
+      return const EdgeInsets.symmetric(horizontal: 9, vertical: 12);
     }
 
     if (largeur <= 768) {
-      return const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 14,
-      );
+      return const EdgeInsets.symmetric(horizontal: 12, vertical: 14);
     }
 
     if (largeur <= 992) {
@@ -364,14 +335,11 @@ class FacturesPageState extends State<FacturesPage> {
   // ENTETE
   // ============================================================
 
-  Widget _construireEntete(
-    double largeur,
-  ) {
+  Widget _construireEntete(double largeur) {
     final estMobile = largeur <= 768;
 
     final blocTitre = Column(
-      crossAxisAlignment:
-          CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           'Factures',
@@ -382,10 +350,10 @@ class FacturesPageState extends State<FacturesPage> {
             fontSize: largeur <= 360
                 ? 28
                 : largeur <= 480
-                    ? 30
-                    : largeur <= 768
-                        ? 32
-                        : 34,
+                ? 30
+                : largeur <= 768
+                ? 32
+                : 34,
             height: 1.15,
             fontWeight: FontWeight.w700,
             letterSpacing: -1,
@@ -393,9 +361,7 @@ class FacturesPageState extends State<FacturesPage> {
           ),
         ),
         const Padding(
-          padding: EdgeInsets.only(
-            top: 5,
-          ),
+          padding: EdgeInsets.only(top: 5),
           child: Text(
             'Consultez vos factures',
             style: TextStyle(
@@ -414,8 +380,8 @@ class FacturesPageState extends State<FacturesPage> {
       width: estMobile
           ? double.infinity
           : largeur <= 992
-              ? 280
-              : 340,
+          ? 280
+          : 340,
       height: 48,
       child: TextField(
         controller: _rechercheController,
@@ -440,25 +406,14 @@ class FacturesPageState extends State<FacturesPage> {
           ),
           filled: true,
           fillColor: Colors.white,
-          contentPadding:
-              const EdgeInsets.symmetric(
-            horizontal: 16,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Color(0xFFDEDEDE)),
           ),
-          enabledBorder:
-              OutlineInputBorder(
-            borderRadius:
-                BorderRadius.circular(8),
-            borderSide: const BorderSide(
-              color: Color(0xFFDEDEDE),
-            ),
-          ),
-          focusedBorder:
-              OutlineInputBorder(
-            borderRadius:
-                BorderRadius.circular(8),
-            borderSide: const BorderSide(
-              color: Couleurs.primaire,
-            ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(8),
+            borderSide: const BorderSide(color: Couleurs.primaire),
           ),
         ),
       ),
@@ -466,23 +421,15 @@ class FacturesPageState extends State<FacturesPage> {
 
     if (estMobile) {
       return Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.stretch,
-        children: [
-          blocTitre,
-          const SizedBox(height: 16),
-          blocRecherche,
-        ],
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [blocTitre, const SizedBox(height: 16), blocRecherche],
       );
     }
 
     return Row(
-      crossAxisAlignment:
-          CrossAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        Expanded(
-          child: blocTitre,
-        ),
+        Expanded(child: blocTitre),
         const SizedBox(width: 25),
         blocRecherche,
       ],
@@ -498,8 +445,7 @@ class FacturesPageState extends State<FacturesPage> {
       return _construireChargement();
     }
 
-    if (_erreur != null &&
-        _factures.isEmpty) {
+    if (_erreur != null && _factures.isEmpty) {
       return _construireErreur();
     }
 
@@ -507,9 +453,7 @@ class FacturesPageState extends State<FacturesPage> {
       return _construireEtatVide();
     }
 
-    return _construireTableau(
-      _factures,
-    );
+    return _construireTableau(_factures);
   }
 
   // ============================================================
@@ -519,16 +463,11 @@ class FacturesPageState extends State<FacturesPage> {
   Widget _construireChargement() {
     return Container(
       width: double.infinity,
-      constraints: const BoxConstraints(
-        minHeight: 330,
-      ),
+      constraints: const BoxConstraints(minHeight: 330),
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border.all(
-          color: const Color(0xFFE5E5EA),
-        ),
-        borderRadius:
-            BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE5E5EA)),
+        borderRadius: BorderRadius.circular(12),
       ),
       alignment: Alignment.center,
       child: const SizedBox(
@@ -549,31 +488,17 @@ class FacturesPageState extends State<FacturesPage> {
   Widget _construireErreur() {
     return Container(
       width: double.infinity,
-      constraints: const BoxConstraints(
-        minHeight: 330,
-      ),
-      padding:
-          const EdgeInsets.symmetric(
-        horizontal: 24,
-        vertical: 40,
-      ),
+      constraints: const BoxConstraints(minHeight: 330),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border.all(
-          color: const Color(0xFFE5E5EA),
-        ),
-        borderRadius:
-            BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE5E5EA)),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
-        mainAxisAlignment:
-            MainAxisAlignment.center,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(
-            Icons.error_outline,
-            size: 42,
-            color: Couleurs.danger,
-          ),
+          const Icon(Icons.error_outline, size: 42, color: Couleurs.danger),
           const SizedBox(height: 16),
           Text(
             _erreur!,
@@ -587,19 +512,14 @@ class FacturesPageState extends State<FacturesPage> {
           const SizedBox(height: 18),
           ElevatedButton(
             onPressed: _chargerFactures,
-            style:
-                ElevatedButton.styleFrom(
+            style: ElevatedButton.styleFrom(
               elevation: 0,
-              backgroundColor:
-                  Couleurs.primaire,
-              foregroundColor:
-                  Colors.white,
+              backgroundColor: Couleurs.primaire,
+              foregroundColor: Colors.white,
             ),
             child: const Text(
               'Réessayer',
-              style: TextStyle(
-                fontFamily: 'Inter',
-              ),
+              style: TextStyle(fontFamily: 'Inter'),
             ),
           ),
         ],
@@ -611,18 +531,13 @@ class FacturesPageState extends State<FacturesPage> {
   // TABLEAU
   // ============================================================
 
-  Widget _construireTableau(
-    List<Facture> factures,
-  ) {
+  Widget _construireTableau(List<Facture> factures) {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border.all(
-          color: const Color(0xFFE5E5EA),
-        ),
-        borderRadius:
-            BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE5E5EA)),
+        borderRadius: BorderRadius.circular(12),
         boxShadow: const [
           BoxShadow(
             color: Color(0x08000000),
@@ -631,13 +546,9 @@ class FacturesPageState extends State<FacturesPage> {
           ),
         ],
       ),
-      clipBehavior:
-          Clip.antiAlias,
+      clipBehavior: Clip.antiAlias,
       child: LayoutBuilder(
-        builder: (
-          context,
-          contraintes,
-        ) {
+        builder: (context, contraintes) {
           return Table(
             columnWidths: const {
               0: FlexColumnWidth(1.05),
@@ -648,14 +559,10 @@ class FacturesPageState extends State<FacturesPage> {
               5: FlexColumnWidth(1.45),
               6: FlexColumnWidth(1.10),
             },
-            defaultVerticalAlignment:
-                TableCellVerticalAlignment
-                    .middle,
+            defaultVerticalAlignment: TableCellVerticalAlignment.middle,
             children: [
               _construireEnteteTableau(),
-              ...factures.map(
-                _construireLigneTableau,
-              ),
+              ...factures.map(_construireLigneTableau),
             ],
           );
         },
@@ -679,53 +586,36 @@ class FacturesPageState extends State<FacturesPage> {
     ];
 
     return TableRow(
-      decoration:
-          const BoxDecoration(
+      decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(
-          bottom: BorderSide(
-            color: Color(0xFFE5E5EA),
-            width: 1,
-          ),
-        ),
+        border: Border(bottom: BorderSide(color: Color(0xFFE5E5EA), width: 1)),
       ),
-      children:
-          titres.asMap().entries.map(
-        (entry) {
-          final index = entry.key;
-          final titre = entry.value;
+      children: titres.asMap().entries.map((entry) {
+        final index = entry.key;
+        final titre = entry.value;
 
-          return Container(
-            height: 50,
-            padding: EdgeInsets.only(
-              left: index == 0
-                  ? 22
-                  : 18,
-              right: index == 6
-                  ? 22
-                  : 18,
+        return Container(
+          height: 50,
+          padding: EdgeInsets.only(
+            left: index == 0 ? 22 : 18,
+            right: index == 6 ? 22 : 18,
+          ),
+          alignment: Alignment.centerLeft,
+          child: Text(
+            titre,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 16,
+              height: 1,
+              fontWeight: FontWeight.w900,
+              letterSpacing: -0.1,
+              color: Couleurs.primaire,
             ),
-            alignment:
-                Alignment.centerLeft,
-            child: Text(
-              titre,
-              maxLines: 1,
-              overflow:
-                  TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontFamily: 'Inter',
-                fontSize: 16,
-                height: 1,
-                fontWeight:
-                    FontWeight.w900,
-                letterSpacing: -0.1,
-                color:
-                    Couleurs.primaire,
-              ),
-            ),
-          );
-        },
-      ).toList(),
+          ),
+        );
+      }).toList(),
     );
   }
 
@@ -733,23 +623,18 @@ class FacturesPageState extends State<FacturesPage> {
   // LIGNE TABLEAU
   // ============================================================
 
-  TableRow _construireLigneTableau(
-    Facture facture,
-  ) {
+  TableRow _construireLigneTableau(Facture facture) {
     final cellules = [
       _celluleTexte(
         facture,
-        facture.idDjango?.toString() ??
-            '-',
-        fontWeight:
-            FontWeight.w600,
+        facture.idDjango?.toString() ?? '-',
+        fontWeight: FontWeight.w600,
         color: Couleurs.texte,
       ),
       _celluleTexte(
         facture,
         facture.nom,
-        fontWeight:
-            FontWeight.w500,
+        fontWeight: FontWeight.w500,
         color: Couleurs.muted,
       ),
       _celluleTexte(
@@ -770,11 +655,7 @@ class FacturesPageState extends State<FacturesPage> {
         color: Couleurs.muted,
         nowrap: true,
       ),
-      _celluleTexte(
-        facture,
-        facture.origine,
-        color: Couleurs.muted,
-      ),
+      _celluleTexte(facture, facture.origine, color: Couleurs.muted),
       _celluleTexte(
         facture,
         _obtenirDateFacture(facture),
@@ -784,15 +665,9 @@ class FacturesPageState extends State<FacturesPage> {
     ];
 
     return TableRow(
-      decoration:
-          const BoxDecoration(
+      decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(
-          bottom: BorderSide(
-            color: Color(0xFFEEEEEE),
-            width: 1,
-          ),
-        ),
+        border: Border(bottom: BorderSide(color: Color(0xFFEEEEEE), width: 1)),
       ),
       children: cellules,
     );
@@ -806,31 +681,22 @@ class FacturesPageState extends State<FacturesPage> {
     Facture facture,
     String texte, {
     Color color = Couleurs.texte,
-    FontWeight fontWeight =
-        FontWeight.w400,
+    FontWeight fontWeight = FontWeight.w400,
     bool nowrap = false,
   }) {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: () =>
-            _ouvrirDetails(facture),
-        hoverColor:
-            const Color(0xFFF8F8FA),
+        onTap: () => _ouvrirDetails(facture),
+        hoverColor: const Color(0xFFF8F8FA),
         child: Container(
           height: 62,
-          padding:
-              const EdgeInsets.symmetric(
-            horizontal: 18,
-          ),
-          alignment:
-              Alignment.centerLeft,
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          alignment: Alignment.centerLeft,
           child: Text(
             texte,
             maxLines: 1,
-            overflow: nowrap
-                ? TextOverflow.clip
-                : TextOverflow.ellipsis,
+            overflow: nowrap ? TextOverflow.clip : TextOverflow.ellipsis,
             softWrap: !nowrap,
             style: TextStyle(
               fontFamily: 'Inter',
@@ -852,24 +718,12 @@ class FacturesPageState extends State<FacturesPage> {
   Widget _construireEtatVide() {
     return Container(
       width: double.infinity,
-      constraints:
-          const BoxConstraints(
-        minHeight: 330,
-      ),
-      padding:
-          const EdgeInsets.symmetric(
-        horizontal: 24,
-        vertical: 40,
-      ),
+      constraints: const BoxConstraints(minHeight: 330),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
       decoration: BoxDecoration(
         color: Colors.white,
-        border: Border.all(
-          color: const Color(
-            0xFFE5E5EA,
-          ),
-        ),
-        borderRadius:
-            BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE5E5EA)),
+        borderRadius: BorderRadius.circular(12),
         boxShadow: const [
           BoxShadow(
             color: Color(0x08000000),
@@ -879,74 +733,57 @@ class FacturesPageState extends State<FacturesPage> {
         ],
       ),
       child: Column(
-        mainAxisAlignment:
-            MainAxisAlignment.center,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
             width: 68,
             height: 68,
-            decoration:
-                BoxDecoration(
-              color:
-                  const Color(0xFFF1F3F8),
-              borderRadius:
-                  BorderRadius.circular(
-                16,
-              ),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F3F8),
+              borderRadius: BorderRadius.circular(16),
             ),
-            alignment:
-                Alignment.center,
+            alignment: Alignment.center,
             child: const Icon(
               Icons.receipt_long,
               size: 27,
-              color:
-                  Couleurs.primaire,
+              color: Couleurs.primaire,
             ),
           ),
           const SizedBox(height: 20),
           const Text(
             'Aucune facture disponible',
-            textAlign:
-                TextAlign.center,
+            textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: 'Inter',
               fontSize: 21,
               height: 1.3,
-              fontWeight:
-                  FontWeight.w600,
+              fontWeight: FontWeight.w600,
               letterSpacing: -0.3,
-              color:
-                  Couleurs.texte,
+              color: Couleurs.texte,
             ),
           ),
           const SizedBox(height: 9),
           const Text(
             "Vous n'avez encore aucune facture.\n"
             'Pour créer une facture,',
-            textAlign:
-                TextAlign.center,
+            textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: 'Inter',
               fontSize: 15,
               height: 1.6,
-              fontWeight:
-                  FontWeight.w400,
-              color:
-                  Color(0xFF777777),
+              fontWeight: FontWeight.w400,
+              color: Color(0xFF777777),
             ),
           ),
           const Text(
             'validez une commande depuis la Caisse.',
-            textAlign:
-                TextAlign.center,
+            textAlign: TextAlign.center,
             style: TextStyle(
               fontFamily: 'Inter',
               fontSize: 15,
               height: 1.6,
-              fontWeight:
-                  FontWeight.w600,
-              color:
-                  Color(0xFF555555),
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF555555),
             ),
           ),
         ],
@@ -959,15 +796,12 @@ class FacturesPageState extends State<FacturesPage> {
 // POPUP DE DETAILS
 // ============================================================
 
-class _DetailsFactureDialog
-    extends StatelessWidget {
+class _DetailsFactureDialog extends StatelessWidget {
   final Facture facture;
 
-  final String Function(int)
-      formatMontant;
+  final String Function(int) formatMontant;
 
-  final String Function(Facture)
-      formaterDate;
+  final String Function(Facture) formaterDate;
 
   const _DetailsFactureDialog({
     required this.facture,
@@ -978,48 +812,29 @@ class _DetailsFactureDialog
   @override
   Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor:
-          Colors.transparent,
-      insetPadding:
-          const EdgeInsets.symmetric(
-        horizontal: 12,
-        vertical: 24,
-      ),
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 24),
       child: ConstrainedBox(
-        constraints:
-            const BoxConstraints(
-          maxWidth: 460,
-        ),
+        constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
-          decoration:
-              BoxDecoration(
+          decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius:
-                BorderRadius.circular(
-              14,
-            ),
+            borderRadius: BorderRadius.circular(14),
             boxShadow: const [
               BoxShadow(
                 color: Color(0x2E000000),
                 blurRadius: 60,
-                offset:
-                    Offset(0, 20),
+                offset: Offset(0, 20),
               ),
             ],
           ),
-          clipBehavior:
-              Clip.antiAlias,
+          clipBehavior: Clip.antiAlias,
           child: Column(
-            mainAxisSize:
-                MainAxisSize.min,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              _construireEntete(
-                context,
-              ),
+              _construireEntete(context),
               _construireCorps(),
-              _construirePied(
-                context,
-              ),
+              _construirePied(context),
             ],
           ),
         ),
@@ -1031,23 +846,11 @@ class _DetailsFactureDialog
   // ENTETE POPUP
   // ============================================================
 
-  Widget _construireEntete(
-    BuildContext context,
-  ) {
+  Widget _construireEntete(BuildContext context) {
     return Container(
-      padding:
-          const EdgeInsets.symmetric(
-        horizontal: 22,
-        vertical: 19,
-      ),
-      decoration:
-          const BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color:
-                Color(0xFFEEEEEE),
-          ),
-        ),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 19),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0xFFEEEEEE))),
       ),
       child: Row(
         children: [
@@ -1057,12 +860,9 @@ class _DetailsFactureDialog
               style: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 19,
-                fontWeight:
-                    FontWeight.w600,
-                letterSpacing:
-                    -0.2,
-                color:
-                    Couleurs.texte,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.2,
+                color: Couleurs.texte,
               ),
             ),
           ),
@@ -1076,34 +876,17 @@ class _DetailsFactureDialog
   // BOUTON FERMER
   // ============================================================
 
-  Widget _boutonFermer(
-    BuildContext context,
-  ) {
+  Widget _boutonFermer(BuildContext context) {
     return SizedBox(
       width: 34,
       height: 34,
       child: Material(
-        color:
-            const Color(0xFFF5F5F7),
-        borderRadius:
-            BorderRadius.circular(
-          8,
-        ),
+        color: const Color(0xFFF5F5F7),
+        borderRadius: BorderRadius.circular(8),
         child: InkWell(
-          borderRadius:
-              BorderRadius.circular(
-            8,
-          ),
-          onTap: () =>
-              Navigator.of(
-            context,
-          ).pop(),
-          child: const Icon(
-            Icons.close,
-            size: 19,
-            color:
-                Color(0xFF666666),
-          ),
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => Navigator.of(context).pop(),
+          child: const Icon(Icons.close, size: 19, color: Color(0xFF666666)),
         ),
       ),
     );
@@ -1115,67 +898,34 @@ class _DetailsFactureDialog
 
   Widget _construireCorps() {
     return Padding(
-      padding:
-          const EdgeInsets.symmetric(
-        horizontal: 22,
-        vertical: 24,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
       child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _ligneInformation(
-            'ID Django',
-            facture.idDjango
-                    ?.toString() ??
-                '-',
-          ),
-          _ligneInformation(
-            'Client',
-            facture.nom,
-          ),
-          _ligneInformation(
-            'Téléphone',
-            facture.telephone,
-          ),
-          _ligneInformation(
-            'Origine',
-            facture.origine,
-          ),
-          _ligneInformation(
-            'Ville',
-            facture.ville ?? '-',
-          ),
-          _ligneInformation(
-            'Date',
-            formaterDate(facture),
-          ),
+          _ligneInformation('ID Django', facture.idDjango?.toString() ?? '-'),
+          _ligneInformation('Client', facture.nom),
+          _ligneInformation('Téléphone', facture.telephone),
+          _ligneInformation('Origine', facture.origine),
+          _ligneInformation('Ville', facture.ville ?? '-'),
+          _ligneInformation('Date', formaterDate(facture)),
           _ligneInformation(
             'Montant',
             '${formatMontant(facture.montant)} FCFA',
           ),
-          _ligneInformation(
-            'Remise',
-            '${formatMontant(facture.remise)} FCFA',
-          ),
+          _ligneInformation('Remise', '${formatMontant(facture.remise)} FCFA'),
           _ligneInformation(
             'Livraison',
             '${formatMontant(facture.livraison)} FCFA',
           ),
-          _ligneInformation(
-            'Total',
-            '${formatMontant(facture.total)} FCFA',
-          ),
+          _ligneInformation('Total', '${formatMontant(facture.total)} FCFA'),
           const SizedBox(height: 16),
           const Text(
             'Produits',
             style: TextStyle(
               fontFamily: 'Inter',
               fontSize: 16,
-              fontWeight:
-                  FontWeight.w600,
-              color:
-                  Couleurs.texte,
+              fontWeight: FontWeight.w600,
+              color: Couleurs.texte,
             ),
           ),
           const SizedBox(height: 8),
@@ -1185,26 +935,19 @@ class _DetailsFactureDialog
               style: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 14,
-                color:
-                    Couleurs.muted,
+                color: Couleurs.muted,
               ),
             )
           else
             ...facture.produits.map(
               (achat) => Padding(
-                padding:
-                    const EdgeInsets.only(
-                  bottom: 8,
-                ),
+                padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
                   '${achat.produit.isEmpty ? achat.identifiant : achat.produit} × ${achat.quantite}',
-                  style:
-                      const TextStyle(
-                    fontFamily:
-                        'Inter',
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
                     fontSize: 14,
-                    color:
-                        Couleurs.muted,
+                    color: Couleurs.muted,
                   ),
                 ),
               ),
@@ -1218,45 +961,31 @@ class _DetailsFactureDialog
   // LIGNE INFORMATION
   // ============================================================
 
-  Widget _ligneInformation(
-    String label,
-    String valeur,
-  ) {
+  Widget _ligneInformation(String label, String valeur) {
     return Padding(
-      padding:
-          const EdgeInsets.only(
-        bottom: 10,
-      ),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Row(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
             width: 105,
             child: Text(
               label,
-              style:
-                  const TextStyle(
-                fontFamily:
-                    'Inter',
+              style: const TextStyle(
+                fontFamily: 'Inter',
                 fontSize: 14,
-                fontWeight:
-                    FontWeight.w600,
-                color:
-                    Couleurs.texte,
+                fontWeight: FontWeight.w600,
+                color: Couleurs.texte,
               ),
             ),
           ),
           Expanded(
             child: Text(
               valeur,
-              style:
-                  const TextStyle(
-                fontFamily:
-                    'Inter',
+              style: const TextStyle(
+                fontFamily: 'Inter',
                 fontSize: 14,
-                color:
-                    Couleurs.muted,
+                color: Couleurs.muted,
               ),
             ),
           ),
@@ -1269,32 +998,16 @@ class _DetailsFactureDialog
   // PIED
   // ============================================================
 
-  Widget _construirePied(
-    BuildContext context,
-  ) {
+  Widget _construirePied(BuildContext context) {
     return Container(
-      padding:
-          const EdgeInsets.symmetric(
-        horizontal: 22,
-        vertical: 15,
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 15),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: Color(0xFFEEEEEE))),
       ),
-      decoration:
-          const BoxDecoration(
-        border: Border(
-          top: BorderSide(
-            color:
-                Color(0xFFEEEEEE),
-          ),
-        ),
-      ),
-      alignment:
-          Alignment.centerRight,
+      alignment: Alignment.centerRight,
       child: _boutonSecondaire(
         texte: 'Fermer',
-        onTap: () =>
-            Navigator.of(
-          context,
-        ).pop(),
+        onTap: () => Navigator.of(context).pop(),
       ),
     );
   }
@@ -1311,42 +1024,22 @@ class _DetailsFactureDialog
       height: 40,
       child: ElevatedButton(
         onPressed: onTap,
-        style:
-            ElevatedButton.styleFrom(
+        style: ElevatedButton.styleFrom(
           elevation: 0,
-          backgroundColor:
-              const Color(
-            0xFFF2F2F7,
-          ),
-          foregroundColor:
-              const Color(
-            0xFF333333,
-          ),
-          padding:
-              const EdgeInsets.symmetric(
-            horizontal: 16,
-          ),
-          shape:
-              RoundedRectangleBorder(
-            borderRadius:
-                BorderRadius.circular(
-              8,
-            ),
-            side:
-                const BorderSide(
-              color:
-                  Color(0xFFE5E5EA),
-            ),
+          backgroundColor: const Color(0xFFF2F2F7),
+          foregroundColor: const Color(0xFF333333),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: const BorderSide(color: Color(0xFFE5E5EA)),
           ),
         ),
         child: Text(
           texte,
-          style:
-              const TextStyle(
+          style: const TextStyle(
             fontFamily: 'Inter',
             fontSize: 14,
-            fontWeight:
-                FontWeight.w500,
+            fontWeight: FontWeight.w500,
           ),
         ),
       ),

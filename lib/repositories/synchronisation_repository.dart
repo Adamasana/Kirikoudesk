@@ -20,9 +20,7 @@ class SynchronisationRepository {
       orderBy: 'id ASC',
     );
 
-    return resultats
-        .map((map) => Synchronisation.fromMap(map))
-        .toList();
+    return resultats.map((map) => Synchronisation.fromMap(map)).toList();
   }
 
   /// Récupère une synchronisation par son ID SQLite.
@@ -65,9 +63,7 @@ class SynchronisationRepository {
 
   /// Récupère une synchronisation grâce à l'identifiant local
   /// stable de la commande.
-  Future<Synchronisation?> obtenirParIdLocal(
-    String idLocal,
-  ) async {
+  Future<Synchronisation?> obtenirParIdLocal(String idLocal) async {
     final db = await _db;
 
     final resultats = await db.query(
@@ -95,9 +91,7 @@ class SynchronisationRepository {
       orderBy: 'id ASC',
     );
 
-    return resultats
-        .map((map) => Synchronisation.fromMap(map))
-        .toList();
+    return resultats.map((map) => Synchronisation.fromMap(map)).toList();
   }
 
   /// Récupère les synchronisations ayant échoué.
@@ -111,15 +105,11 @@ class SynchronisationRepository {
       orderBy: 'id ASC',
     );
 
-    return resultats
-        .map((map) => Synchronisation.fromMap(map))
-        .toList();
+    return resultats.map((map) => Synchronisation.fromMap(map)).toList();
   }
 
   /// Enregistre une nouvelle synchronisation.
-  Future<int> enregistrer(
-    Synchronisation synchronisation,
-  ) async {
+  Future<int> enregistrer(Synchronisation synchronisation) async {
     final db = await _db;
 
     final donnees = synchronisation.toMap();
@@ -133,9 +123,7 @@ class SynchronisationRepository {
   }
 
   /// Met à jour une synchronisation.
-  Future<int> mettreAJour(
-    Synchronisation synchronisation,
-  ) async {
+  Future<int> mettreAJour(Synchronisation synchronisation) async {
     final db = await _db;
 
     final donnees = synchronisation.toMap();
@@ -168,18 +156,30 @@ class SynchronisationRepository {
       'commande_django_id': commandeDjangoId,
       'statut': statut,
       'tentatives': tentatives,
-      'derniere_tentative':
-          derniereTentative?.toIso8601String(),
+      'derniere_tentative': derniereTentative?.toIso8601String(),
       'derniere_erreur': derniereErreur,
-      'date_synchronisation':
-          dateSynchronisation?.toIso8601String(),
+      'date_synchronisation': dateSynchronisation?.toIso8601String(),
     };
 
-    await db.insert(
-      DatabaseTables.synchronisation,
-      donnees,
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      final existantes = await txn.query(
+        DatabaseTables.synchronisation,
+        columns: ['id'],
+        where: 'commande_locale_id = ? OR id_local = ?',
+        whereArgs: [commandeLocaleId, idLocal],
+        limit: 1,
+      );
+      if (existantes.isNotEmpty) {
+        await txn.update(
+          DatabaseTables.synchronisation,
+          donnees,
+          where: 'id = ?',
+          whereArgs: [existantes.first['id']],
+        );
+      } else {
+        await txn.insert(DatabaseTables.synchronisation, donnees);
+      }
+    });
   }
 
   /// Marque une synchronisation comme étant en cours.
@@ -190,8 +190,7 @@ class SynchronisationRepository {
       DatabaseTables.synchronisation,
       {
         'statut': 'syncing',
-        'derniere_tentative':
-            DateTime.now().toIso8601String(),
+        'derniere_tentative': DateTime.now().toIso8601String(),
       },
       where: 'id = ?',
       whereArgs: [id],
@@ -211,8 +210,7 @@ class SynchronisationRepository {
         'statut': 'synced',
         'commande_django_id': commandeDjangoId,
         'derniere_erreur': null,
-        'date_synchronisation':
-            DateTime.now().toIso8601String(),
+        'date_synchronisation': DateTime.now().toIso8601String(),
       },
       where: 'id = ?',
       whereArgs: [id],
@@ -220,10 +218,7 @@ class SynchronisationRepository {
   }
 
   /// Marque une synchronisation en erreur.
-  Future<int> marquerErreur({
-    required int id,
-    required String erreur,
-  }) async {
+  Future<int> marquerErreur({required int id, required String erreur}) async {
     final db = await _db;
 
     return db.rawUpdate(
@@ -236,12 +231,7 @@ class SynchronisationRepository {
         derniere_erreur = ?
       WHERE id = ?
       ''',
-      [
-        'error',
-        DateTime.now().toIso8601String(),
-        erreur,
-        id,
-      ],
+      ['error', DateTime.now().toIso8601String(), erreur, id],
     );
   }
 
@@ -251,10 +241,7 @@ class SynchronisationRepository {
 
     return db.update(
       DatabaseTables.synchronisation,
-      {
-        'statut': 'pending',
-        'derniere_erreur': null,
-      },
+      {'statut': 'pending', 'derniere_erreur': null},
       where: 'id = ?',
       whereArgs: [id],
     );

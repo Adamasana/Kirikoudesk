@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -9,15 +8,13 @@ import 'package:flutter/material.dart';
 import '../models/session.dart';
 import '../services/inventaire/inventaire_service.dart';
 import '../services/inventaire/scanner_usb_controller.dart';
+import '../services/journal_erreurs.dart';
 import '../theme/couleurs.dart';
 
 class InventairePage extends StatefulWidget {
   final bool estVisible;
 
-  const InventairePage({
-    super.key,
-    this.estVisible = true,
-  });
+  const InventairePage({super.key, this.estVisible = true});
 
   @override
   State<InventairePage> createState() => _InventairePageState();
@@ -51,8 +48,7 @@ class _InventairePageState extends State<InventairePage> {
 
   static const double _rayonBouton = 7;
 
-  static final OutlinedBorder _formeBouton =
-      RoundedRectangleBorder(
+  static final OutlinedBorder _formeBouton = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(_rayonBouton),
   );
 
@@ -63,15 +59,9 @@ class _InventairePageState extends State<InventairePage> {
   }) {
     return OutlinedButton.styleFrom(
       foregroundColor: couleurTexte,
-      side: BorderSide(
-        color: couleurBordure,
-        width: 1,
-      ),
+      side: BorderSide(color: couleurBordure, width: 1),
       minimumSize: const Size(0, 40),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 18,
-        vertical: 10,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
       shape: _formeBouton,
       textStyle: const TextStyle(
         fontFamily: 'Inter',
@@ -82,17 +72,12 @@ class _InventairePageState extends State<InventairePage> {
   }
 
   // Style explicite des boutons principaux des popups.
-  ButtonStyle _styleBoutonPrincipalPopup({
-    Color couleur = Couleurs.primaire,
-  }) {
+  ButtonStyle _styleBoutonPrincipalPopup({Color couleur = Couleurs.primaire}) {
     return FilledButton.styleFrom(
       foregroundColor: Colors.white,
       backgroundColor: couleur,
       minimumSize: const Size(0, 40),
-      padding: const EdgeInsets.symmetric(
-        horizontal: 18,
-        vertical: 10,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
       shape: _formeBouton,
       textStyle: const TextStyle(
         fontFamily: 'Inter',
@@ -109,26 +94,14 @@ class _InventairePageState extends State<InventairePage> {
   ThemeData _themeBoutons(BuildContext context) {
     final theme = Theme.of(context);
 
-    final style = ButtonStyle(
-      shape: WidgetStatePropertyAll(_formeBouton),
-    );
+    final style = ButtonStyle(shape: WidgetStatePropertyAll(_formeBouton));
 
     return theme.copyWith(
-      filledButtonTheme: FilledButtonThemeData(
-        style: style,
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: style,
-      ),
-      elevatedButtonTheme: ElevatedButtonThemeData(
-        style: style,
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: style,
-      ),
-      iconButtonTheme: IconButtonThemeData(
-        style: style,
-      ),
+      filledButtonTheme: FilledButtonThemeData(style: style),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: style),
+      elevatedButtonTheme: ElevatedButtonThemeData(style: style),
+      textButtonTheme: TextButtonThemeData(style: style),
+      iconButtonTheme: IconButtonThemeData(style: style),
     );
   }
 
@@ -153,9 +126,7 @@ class _InventairePageState extends State<InventairePage> {
     if (!widget.estVisible) {
       _desactiverScanner();
     } else {
-      if (_inventaireId != null &&
-          !_annulationEnCours &&
-          !_validationEnCours) {
+      if (_inventaireId != null && !_annulationEnCours && !_validationEnCours) {
         _activerScanner();
       }
     }
@@ -173,17 +144,12 @@ class _InventairePageState extends State<InventairePage> {
         throw Exception('Session utilisateur introuvable.');
       }
 
-      if (session.pointVenteId == null ||
-          session.pointVenteId! <= 0) {
-        throw Exception(
-          'Aucun point de vente associé à cette session.',
-        );
+      if (session.pointVenteId == null || session.pointVenteId! <= 0) {
+        throw Exception('Aucun point de vente associé à cette session.');
       }
 
       if (session.utilisateurId <= 0) {
-        throw Exception(
-          'Identifiant utilisateur local invalide.',
-        );
+        throw Exception('Identifiant utilisateur local invalide.');
       }
 
       _pointVenteId = session.pointVenteId;
@@ -207,10 +173,14 @@ class _InventairePageState extends State<InventairePage> {
         }
       }
     } catch (e) {
+      await JournalErreurs.enregistrer(
+        type: 'initialisation_inventaire',
+        service: 'chargement de session',
+        erreur: e,
+        stackTrace: StackTrace.current,
+      );
       if (mounted) {
-        _erreur = e
-            .toString()
-            .replaceFirst('Exception: ', '');
+        _erreur = e.toString().replaceFirst('Exception: ', '');
       }
     } finally {
       if (mounted) {
@@ -346,16 +316,18 @@ class _InventairePageState extends State<InventairePage> {
 
         await _actualiserScans();
 
-        if (mounted &&
-            widget.estVisible &&
-            !_validationEnCours) {
+        if (mounted && widget.estVisible && !_validationEnCours) {
           _activerScanner();
         }
       }
     } catch (e) {
-      debugPrint(
-        'Erreur récupération inventaire existant : $e',
+      await JournalErreurs.enregistrer(
+        type: 'session_inventaire',
+        service: 'récupération inventaire existant',
+        erreur: e,
+        stackTrace: StackTrace.current,
       );
+      debugPrint('Erreur récupération inventaire existant : $e');
     }
   }
 
@@ -379,10 +351,7 @@ class _InventairePageState extends State<InventairePage> {
     });
 
     try {
-      await _service.enregistrerScan(
-        inventaireId: inventaireId,
-        code: code,
-      );
+      await _service.enregistrerScan(inventaireId: inventaireId, code: code);
 
       if (!mounted) return;
 
@@ -392,10 +361,7 @@ class _InventairePageState extends State<InventairePage> {
     } catch (e) {
       if (!mounted || !widget.estVisible) return;
 
-      _afficherMessage(
-        'Impossible d’enregistrer le scan : $e',
-        erreur: true,
-      );
+      _afficherMessage('Impossible d’enregistrer le scan : $e', erreur: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -414,11 +380,9 @@ class _InventairePageState extends State<InventairePage> {
 
     if (inventaireId == null) return;
 
-    final resultats =
-        await _service.obtenirScans(inventaireId);
+    final resultats = await _service.obtenirScans(inventaireId);
 
-    final total =
-        await _service.compterScans(inventaireId);
+    final total = await _service.compterScans(inventaireId);
 
     if (!mounted || _inventaireId != inventaireId) {
       return;
@@ -566,9 +530,7 @@ class _InventairePageState extends State<InventairePage> {
                     decoration: BoxDecoration(
                       color: Couleurs.fond,
                       borderRadius: BorderRadius.circular(9),
-                      border: Border.all(
-                        color: Couleurs.bordure,
-                      ),
+                      border: Border.all(color: Couleurs.bordure),
                     ),
                     child: Row(
                       children: [
@@ -624,12 +586,7 @@ class _InventairePageState extends State<InventairePage> {
                   ),
                 ],
               ),
-              actionsPadding: const EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                16,
-              ),
+              actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
               actions: [
                 OutlinedButton(
                   onPressed: () {
@@ -642,15 +599,9 @@ class _InventairePageState extends State<InventairePage> {
                   onPressed: typeInventaire == null
                       ? null
                       : () {
-                          Navigator.pop(
-                            dialogContext,
-                            typeInventaire,
-                          );
+                          Navigator.pop(dialogContext, typeInventaire);
                         },
-                  icon: const Icon(
-                    Icons.cloud_upload_outlined,
-                    size: 18,
-                  ),
+                  icon: const Icon(Icons.cloud_upload_outlined, size: 18),
                   label: const Text('Confirmer'),
                   style: _styleBoutonPrincipalPopup(),
                 ),
@@ -720,9 +671,7 @@ class _InventairePageState extends State<InventairePage> {
         _enregistrement = false;
       });
 
-      _afficherMessage(
-        'Inventaire validé avec succès auprès de Django.',
-      );
+      _afficherMessage('Inventaire validé avec succès auprès de Django.');
     } catch (e) {
       if (!mounted) return;
 
@@ -780,18 +729,14 @@ class _InventairePageState extends State<InventairePage> {
       final bytes = fichier.bytes;
 
       if (bytes == null || bytes.isEmpty) {
-        throw FormatException(
-          'Impossible de lire le fichier sélectionné.',
-        );
+        throw FormatException('Impossible de lire le fichier sélectionné.');
       }
 
       final contenu = utf8.decode(bytes);
       final donnees = jsonDecode(contenu);
 
       if (donnees is! Map<String, dynamic>) {
-        throw FormatException(
-          'Le contenu du fichier JSON est invalide.',
-        );
+        throw FormatException('Le contenu du fichier JSON est invalide.');
       }
 
       if (donnees['format'] != InventaireService.formatJson) {
@@ -810,16 +755,12 @@ class _InventairePageState extends State<InventairePage> {
       final scansJson = donnees['scans'];
 
       if (scansJson is! List || scansJson.isEmpty) {
-        throw FormatException(
-          'Le fichier ne contient aucun scan.',
-        );
+        throw FormatException('Le fichier ne contient aucun scan.');
       }
 
       for (final element in scansJson) {
         if (element is! Map) {
-          throw FormatException(
-            'Une ligne du fichier JSON est invalide.',
-          );
+          throw FormatException('Une ligne du fichier JSON est invalide.');
         }
 
         final code = element['code'];
@@ -832,9 +773,7 @@ class _InventairePageState extends State<InventairePage> {
         }
 
         if (quantite is! int || quantite <= 0) {
-          throw FormatException(
-            'La quantité du code "$code" est invalide.',
-          );
+          throw FormatException('La quantité du code "$code" est invalide.');
         }
       }
 
@@ -857,14 +796,12 @@ class _InventairePageState extends State<InventairePage> {
             ),
             actions: [
               OutlinedButton(
-                onPressed: () =>
-                    Navigator.pop(dialogContext, false),
+                onPressed: () => Navigator.pop(dialogContext, false),
                 style: _styleBoutonSecondairePopup(),
                 child: const Text('Retour'),
               ),
               FilledButton(
-                onPressed: () =>
-                    Navigator.pop(dialogContext, true),
+                onPressed: () => Navigator.pop(dialogContext, true),
                 style: _styleBoutonPrincipalPopup(),
                 child: const Text('Importer'),
               ),
@@ -901,10 +838,7 @@ class _InventairePageState extends State<InventairePage> {
     } catch (e) {
       if (!mounted) return;
 
-      _afficherMessage(
-        'Erreur lors de l’importation : $e',
-        erreur: true,
-      );
+      _afficherMessage('Erreur lors de l’importation : $e', erreur: true);
 
       await _rechargerSessionExistante();
     } finally {
@@ -934,11 +868,9 @@ class _InventairePageState extends State<InventairePage> {
     });
 
     try {
-      final donnees =
-          await _service.exporterInventaire(inventaireId);
+      final donnees = await _service.exporterInventaire(inventaireId);
 
-      final contenu = const JsonEncoder.withIndent('  ')
-          .convert(donnees);
+      final contenu = const JsonEncoder.withIndent('  ').convert(donnees);
 
       final maintenant = DateTime.now();
 
@@ -961,17 +893,12 @@ class _InventairePageState extends State<InventairePage> {
       if (!mounted) return;
 
       if (chemin != null) {
-        _afficherMessage(
-          'Inventaire exporté avec succès.',
-        );
+        _afficherMessage('Inventaire exporté avec succès.');
       }
     } catch (e) {
       if (!mounted) return;
 
-      _afficherMessage(
-        'Erreur lors de l’exportation : $e',
-        erreur: true,
-      );
+      _afficherMessage('Erreur lors de l’exportation : $e', erreur: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -1004,10 +931,7 @@ class _InventairePageState extends State<InventairePage> {
     } catch (e) {
       if (!mounted) return;
 
-      _afficherMessage(
-        'Erreur lors de la suppression : $e',
-        erreur: true,
-      );
+      _afficherMessage('Erreur lors de la suppression : $e', erreur: true);
     } finally {
       if (mounted) {
         setState(() {
@@ -1022,9 +946,7 @@ class _InventairePageState extends State<InventairePage> {
   // ============================================================
 
   Future<void> _annulerInventaire() async {
-    if (_annulationEnCours ||
-        _validationEnCours ||
-        _operationFichierEnCours) {
+    if (_annulationEnCours || _validationEnCours || _operationFichierEnCours) {
       return;
     }
 
@@ -1043,17 +965,13 @@ class _InventairePageState extends State<InventairePage> {
           ),
           actions: [
             OutlinedButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, false),
+              onPressed: () => Navigator.pop(dialogContext, false),
               style: _styleBoutonSecondairePopup(),
               child: const Text('Retour'),
             ),
             FilledButton(
-              style: _styleBoutonPrincipalPopup(
-                couleur: Couleurs.danger,
-              ),
-              onPressed: () =>
-                  Navigator.pop(dialogContext, true),
+              style: _styleBoutonPrincipalPopup(couleur: Couleurs.danger),
+              onPressed: () => Navigator.pop(dialogContext, true),
               child: const Text('Annuler'),
             ),
           ],
@@ -1076,8 +994,7 @@ class _InventairePageState extends State<InventairePage> {
     try {
       await _service.annulerInventaire(id);
 
-      final sessionRestante =
-          await _service.obtenirSessionEnCours(
+      final sessionRestante = await _service.obtenirSessionEnCours(
         pointVenteId: _pointVenteId!,
       );
 
@@ -1101,10 +1018,7 @@ class _InventairePageState extends State<InventairePage> {
     } catch (e) {
       if (!mounted) return;
 
-      _afficherMessage(
-        'Erreur lors de l’annulation : $e',
-        erreur: true,
-      );
+      _afficherMessage('Erreur lors de l’annulation : $e', erreur: true);
 
       await _rechargerSessionExistante();
     } finally {
@@ -1124,18 +1038,23 @@ class _InventairePageState extends State<InventairePage> {
   // MESSAGE
   // ============================================================
 
-  void _afficherMessage(
-    String message, {
-    bool erreur = false,
-  }) {
+  void _afficherMessage(String message, {bool erreur = false}) {
+    if (erreur) {
+      unawaited(
+        JournalErreurs.enregistrer(
+          type: 'inventaire',
+          service: 'interface inventaire',
+          erreur: StateError(message),
+        ),
+      );
+    }
     if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         behavior: SnackBarBehavior.floating,
-        backgroundColor:
-            erreur ? Couleurs.danger : null,
+        backgroundColor: erreur ? Couleurs.danger : null,
       ),
     );
   }
@@ -1158,9 +1077,7 @@ class _InventairePageState extends State<InventairePage> {
         builder: (context) {
           if (_chargement) {
             return const Center(
-              child: CircularProgressIndicator(
-                color: Couleurs.primaire,
-              ),
+              child: CircularProgressIndicator(color: Couleurs.primaire),
             );
           }
 
@@ -1179,9 +1096,7 @@ class _InventairePageState extends State<InventairePage> {
               children: [
                 _construireBarreInformations(),
                 const SizedBox(height: 20),
-                Expanded(
-                  child: _construireGrilleScans(),
-                ),
+                Expanded(child: _construireGrilleScans()),
               ],
             ),
           );
@@ -1204,9 +1119,7 @@ class _InventairePageState extends State<InventairePage> {
           decoration: BoxDecoration(
             color: Couleurs.blanc,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: Couleurs.bordure,
-            ),
+            border: Border.all(color: Couleurs.bordure),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1215,9 +1128,7 @@ class _InventairePageState extends State<InventairePage> {
                 width: 68,
                 height: 68,
                 decoration: BoxDecoration(
-                  color: Couleurs.primaire.withValues(
-                    alpha: 0.08,
-                  ),
+                  color: Couleurs.primaire.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: const Icon(
@@ -1256,10 +1167,7 @@ class _InventairePageState extends State<InventairePage> {
                   onPressed: _operationFichierEnCours
                       ? null
                       : _demarrerNouvelInventaire,
-                  icon: const Icon(
-                    Icons.add,
-                    size: 19,
-                  ),
+                  icon: const Icon(Icons.add, size: 19),
                   label: const Text(
                     'Nouvel inventaire',
                     style: TextStyle(
@@ -1278,13 +1186,8 @@ class _InventairePageState extends State<InventairePage> {
                 width: double.infinity,
                 height: 46,
                 child: OutlinedButton.icon(
-                  onPressed: _operationFichierEnCours
-                      ? null
-                      : _importerJson,
-                  icon: const Icon(
-                    Icons.upload_file,
-                    size: 19,
-                  ),
+                  onPressed: _operationFichierEnCours ? null : _importerJson,
+                  icon: const Icon(Icons.upload_file, size: 19),
                   label: const Text(
                     'Importer un fichier JSON',
                     style: TextStyle(
@@ -1294,18 +1197,14 @@ class _InventairePageState extends State<InventairePage> {
                   ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Couleurs.primaire,
-                    side: const BorderSide(
-                      color: Couleurs.primaire,
-                    ),
+                    side: const BorderSide(color: Couleurs.primaire),
                     shape: _formeBouton,
                   ),
                 ),
               ),
               if (_operationFichierEnCours) ...[
                 const SizedBox(height: 20),
-                const CircularProgressIndicator(
-                  color: Couleurs.primaire,
-                ),
+                const CircularProgressIndicator(color: Couleurs.primaire),
               ],
             ],
           ),
@@ -1325,11 +1224,7 @@ class _InventairePageState extends State<InventairePage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(
-              Icons.error_outline,
-              size: 42,
-              color: Couleurs.danger,
-            ),
+            const Icon(Icons.error_outline, size: 42, color: Couleurs.danger),
             const SizedBox(height: 12),
             Text(
               _erreur!,
@@ -1349,9 +1244,7 @@ class _InventairePageState extends State<InventairePage> {
 
                 _initialiser();
               },
-              style: FilledButton.styleFrom(
-                shape: _formeBouton,
-              ),
+              style: FilledButton.styleFrom(shape: _formeBouton),
               child: const Text('Réessayer'),
             ),
           ],
@@ -1366,16 +1259,11 @@ class _InventairePageState extends State<InventairePage> {
 
   Widget _construireBarreInformations() {
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 20,
-        vertical: 16,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       decoration: BoxDecoration(
         color: Couleurs.blanc,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: Couleurs.bordure,
-        ),
+        border: Border.all(color: Couleurs.bordure),
       ),
       child: Row(
         children: [
@@ -1383,9 +1271,7 @@ class _InventairePageState extends State<InventairePage> {
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: Couleurs.primaire.withValues(
-                alpha: 0.08,
-              ),
+              color: Couleurs.primaire.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(9),
             ),
             child: const Icon(
@@ -1424,23 +1310,20 @@ class _InventairePageState extends State<InventairePage> {
           _construireCompteur(),
           const SizedBox(width: 12),
           OutlinedButton.icon(
-            onPressed: _operationFichierEnCours ||
+            onPressed:
+                _operationFichierEnCours ||
                     _annulationEnCours ||
                     _validationEnCours
                 ? null
                 : _exporterJson,
-            icon: const Icon(
-              Icons.download,
-              size: 17,
-            ),
+            icon: const Icon(Icons.download, size: 17),
             label: const Text('Exporter JSON'),
-            style: OutlinedButton.styleFrom(
-              shape: _formeBouton,
-            ),
+            style: OutlinedButton.styleFrom(shape: _formeBouton),
           ),
           const SizedBox(width: 8),
           FilledButton.icon(
-            onPressed: _validationEnCours ||
+            onPressed:
+                _validationEnCours ||
                     _enregistrement ||
                     _suppressionEnCours ||
                     _annulationEnCours ||
@@ -1457,15 +1340,8 @@ class _InventairePageState extends State<InventairePage> {
                       color: Colors.white,
                     ),
                   )
-                : const Icon(
-                    Icons.check_circle_outline,
-                    size: 17,
-                  ),
-            label: Text(
-              _validationEnCours
-                  ? 'Validation...'
-                  : 'Valider',
-            ),
+                : const Icon(Icons.check_circle_outline, size: 17),
+            label: Text(_validationEnCours ? 'Validation...' : 'Valider'),
             style: FilledButton.styleFrom(
               backgroundColor: Couleurs.primaire,
               shape: _formeBouton,
@@ -1473,21 +1349,17 @@ class _InventairePageState extends State<InventairePage> {
           ),
           const SizedBox(width: 8),
           OutlinedButton.icon(
-            onPressed: _annulationEnCours ||
+            onPressed:
+                _annulationEnCours ||
                     _validationEnCours ||
                     _operationFichierEnCours
                 ? null
                 : _annulerInventaire,
-            icon: const Icon(
-              Icons.close,
-              size: 17,
-            ),
+            icon: const Icon(Icons.close, size: 17),
             label: const Text('Annuler'),
             style: OutlinedButton.styleFrom(
               foregroundColor: Couleurs.danger,
-              side: const BorderSide(
-                color: Couleurs.danger,
-              ),
+              side: const BorderSide(color: Couleurs.danger),
               shape: _formeBouton,
             ),
           ),
@@ -1502,10 +1374,7 @@ class _InventairePageState extends State<InventairePage> {
 
   Widget _construireCompteur() {
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 14,
-        vertical: 9,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
       decoration: BoxDecoration(
         color: Couleurs.fond,
         borderRadius: BorderRadius.circular(8),
@@ -1558,9 +1427,7 @@ class _InventairePageState extends State<InventairePage> {
         decoration: BoxDecoration(
           color: Couleurs.blanc,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: Couleurs.bordure,
-          ),
+          border: Border.all(color: Couleurs.bordure),
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -1568,9 +1435,7 @@ class _InventairePageState extends State<InventairePage> {
             Icon(
               Icons.qr_code_2,
               size: 64,
-              color: Couleurs.muted.withValues(
-                alpha: 0.35,
-              ),
+              color: Couleurs.muted.withValues(alpha: 0.35),
             ),
             const SizedBox(height: 16),
             const Text(
@@ -1597,8 +1462,7 @@ class _InventairePageState extends State<InventairePage> {
     }
 
     return GridView.builder(
-      gridDelegate:
-          const SliverGridDelegateWithMaxCrossAxisExtent(
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
         maxCrossAxisExtent: 230,
         mainAxisExtent: 68,
         crossAxisSpacing: 10,
@@ -1620,29 +1484,17 @@ class _InventairePageState extends State<InventairePage> {
   // CARTE D'UN SCAN
   // ============================================================
 
-  Widget _construireCarteScan({
-    required int id,
-    required String code,
-  }) {
+  Widget _construireCarteScan({required int id, required String code}) {
     return Container(
-      padding: const EdgeInsets.only(
-        left: 13,
-        right: 5,
-      ),
+      padding: const EdgeInsets.only(left: 13, right: 5),
       decoration: BoxDecoration(
         color: Couleurs.blanc,
         borderRadius: BorderRadius.circular(9),
-        border: Border.all(
-          color: Couleurs.bordure,
-        ),
+        border: Border.all(color: Couleurs.bordure),
       ),
       child: Row(
         children: [
-          const Icon(
-            Icons.qr_code_2,
-            size: 21,
-            color: Couleurs.primaire,
-          ),
+          const Icon(Icons.qr_code_2, size: 21, color: Couleurs.primaire),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -1660,19 +1512,12 @@ class _InventairePageState extends State<InventairePage> {
           IconButton(
             tooltip: 'Supprimer ce scan',
             visualDensity: VisualDensity.compact,
-            onPressed: _suppressionEnCours ||
-                    _annulationEnCours ||
-                    _validationEnCours
+            onPressed:
+                _suppressionEnCours || _annulationEnCours || _validationEnCours
                 ? null
                 : () => _supprimerScan(id),
-            style: IconButton.styleFrom(
-              shape: _formeBouton,
-            ),
-            icon: const Icon(
-              Icons.close,
-              size: 17,
-              color: Couleurs.danger,
-            ),
+            style: IconButton.styleFrom(shape: _formeBouton),
+            icon: const Icon(Icons.close, size: 17, color: Couleurs.danger),
           ),
         ],
       ),

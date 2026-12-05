@@ -13,33 +13,27 @@ import '../repositories/commande_repository.dart';
 import '../repositories/produit_repository.dart';
 import '../repositories/sous_produit_repository.dart';
 import '../services/synchronisation/commande_sync_service.dart';
+import '../services/journal_erreurs.dart';
 import '../theme/couleurs.dart';
 import 'detail_commande_page.dart';
 
 class CaissePage extends StatefulWidget {
   final Future<void> Function()? onFactureSynchronisee;
 
-  const CaissePage({
-    super.key,
-    this.onFactureSynchronisee,
-  });
+  const CaissePage({super.key, this.onFactureSynchronisee});
 
   @override
   CaissePageState createState() => CaissePageState();
 }
 
 class CaissePageState extends State<CaissePage> {
-  final ProduitRepository _produitRepository =
-      ProduitRepository();
+  final ProduitRepository _produitRepository = ProduitRepository();
 
-  final SousProduitRepository _sousProduitRepository =
-      SousProduitRepository();
+  final SousProduitRepository _sousProduitRepository = SousProduitRepository();
 
-  final CommandeRepository _commandeRepository =
-      CommandeRepository();
+  final CommandeRepository _commandeRepository = CommandeRepository();
 
-  final CommandeSyncService _commandeSyncService =
-      CommandeSyncService();
+  final CommandeSyncService _commandeSyncService = CommandeSyncService();
 
   List<Commande> _commandes = [];
   List<Produit> _produits = [];
@@ -49,8 +43,7 @@ class CaissePageState extends State<CaissePage> {
 
   String _recherche = '';
 
-  final TextEditingController _rechercheController =
-      TextEditingController();
+  final TextEditingController _rechercheController = TextEditingController();
 
   // ============================================================
   // SCANNER USB
@@ -65,18 +58,14 @@ class CaissePageState extends State<CaissePage> {
   void initState() {
     super.initState();
 
-    HardwareKeyboard.instance.addHandler(
-      _gererEvenementScanner,
-    );
+    HardwareKeyboard.instance.addHandler(_gererEvenementScanner);
 
     _chargerDonnees();
   }
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(
-      _gererEvenementScanner,
-    );
+    HardwareKeyboard.instance.removeHandler(_gererEvenementScanner);
 
     _timerScanner?.cancel();
     _rechercheController.dispose();
@@ -97,16 +86,13 @@ class CaissePageState extends State<CaissePage> {
     }
 
     try {
-      final commandes =
-          await _commandeRepository.obtenirCommandesPourCaisse();
+      final commandes = await _commandeRepository.obtenirCommandesPourCaisse();
 
       debugPrint('');
       debugPrint('==============================================');
       debugPrint('      COMMANDES AFFICHÉES DANS LA CAISSE');
       debugPrint('==============================================');
-      debugPrint(
-        'Nombre de commandes : ${commandes.length}',
-      );
+      debugPrint('Nombre de commandes : ${commandes.length}');
 
       for (final commande in commandes) {
         debugPrint(
@@ -125,11 +111,9 @@ class CaissePageState extends State<CaissePage> {
       debugPrint('==============================================');
       debugPrint('');
 
-      final produits =
-          await _produitRepository.obtenirTous();
+      final produits = await _produitRepository.obtenirTous();
 
-      final sousProduits =
-          await _sousProduitRepository.obtenirTous();
+      final sousProduits = await _sousProduitRepository.obtenirTous();
 
       if (!mounted) {
         return;
@@ -142,13 +126,15 @@ class CaissePageState extends State<CaissePage> {
         _chargement = false;
       });
     } catch (e, stackTrace) {
-      debugPrint(
-        'Erreur lors du chargement des données de la caisse : $e',
+      await JournalErreurs.enregistrer(
+        type: 'chargement_caisse',
+        service: 'données locales',
+        erreur: e,
+        stackTrace: stackTrace,
       );
+      debugPrint('Erreur lors du chargement des données de la caisse : $e');
 
-      debugPrint(
-        stackTrace.toString(),
-      );
+      debugPrint(stackTrace.toString());
 
       if (!mounted) {
         return;
@@ -160,9 +146,7 @@ class CaissePageState extends State<CaissePage> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Impossible de charger les données de la caisse : $e',
-          ),
+          content: Text('Impossible de charger les données de la caisse : $e'),
         ),
       );
     }
@@ -207,9 +191,7 @@ class CaissePageState extends State<CaissePage> {
     final maintenant = DateTime.now();
 
     if (_dernierCaractereScanner != null) {
-      final ecart = maintenant.difference(
-        _dernierCaractereScanner!,
-      );
+      final ecart = maintenant.difference(_dernierCaractereScanner!);
 
       if (ecart > const Duration(milliseconds: 120)) {
         _bufferScanner = '';
@@ -226,9 +208,7 @@ class CaissePageState extends State<CaissePage> {
       _dernierCaractereScanner = null;
 
       if (code.length >= 2) {
-        unawaited(
-          _traiterScanProduit(code),
-        );
+        unawaited(_traiterScanProduit(code));
       }
 
       return true;
@@ -246,13 +226,10 @@ class CaissePageState extends State<CaissePage> {
 
       _timerScanner?.cancel();
 
-      _timerScanner = Timer(
-        const Duration(milliseconds: 180),
-        () {
-          _bufferScanner = '';
-          _dernierCaractereScanner = null;
-        },
-      );
+      _timerScanner = Timer(const Duration(milliseconds: 180), () {
+        _bufferScanner = '';
+        _dernierCaractereScanner = null;
+      });
 
       return false;
     }
@@ -264,36 +241,20 @@ class CaissePageState extends State<CaissePage> {
   // RECHERCHE SOUS-PRODUIT
   // ============================================================
 
-  SousProduit? _trouverSousProduitScanne(
-    String code,
-  ) {
-    final codeNormalise =
-        code.trim().toLowerCase();
+  SousProduit? _trouverSousProduitScanne(String code) {
+    final codeNormalise = code.trim().toLowerCase();
 
     for (final sousProduit in _sousProduits) {
-      final identifiant =
-          sousProduit.identifiant
-              .trim()
-              .toLowerCase();
+      final numero = sousProduit.numero?.trim().toLowerCase();
 
-      if (identifiant.isNotEmpty &&
-          identifiant == codeNormalise) {
+      if (numero != null && numero.isNotEmpty && numero == codeNormalise) {
         return sousProduit;
       }
 
-      final numero =
-          sousProduit.numero
-              ?.trim()
-              .toLowerCase();
-
-      if (numero != null &&
-          numero.isNotEmpty &&
-          numero == codeNormalise) {
-        return sousProduit;
-      }
-
-      if (sousProduit.id.toString() ==
-          codeNormalise) {
+      // Certains anciens sous-produits n’avaient pas de numéro : leur QR
+      // utilisait alors l’identifiant descriptif comme valeur de repli.
+      final identifiant = sousProduit.identifiant.trim().toLowerCase();
+      if (identifiant.isNotEmpty && identifiant == codeNormalise) {
         return sousProduit;
       }
     }
@@ -301,9 +262,7 @@ class CaissePageState extends State<CaissePage> {
     return null;
   }
 
-  Produit? _obtenirProduitParent(
-    SousProduit sousProduit,
-  ) {
+  Produit? _obtenirProduitParent(SousProduit sousProduit) {
     for (final produit in _produits) {
       if (produit.id == sousProduit.produitId) {
         return produit;
@@ -317,9 +276,7 @@ class CaissePageState extends State<CaissePage> {
   // POINT DE VENTE
   // ============================================================
 
-  Future<int?> _obtenirPointDeVenteId(
-    Session session,
-  ) async {
+  Future<int?> _obtenirPointDeVenteId(Session session) async {
     if (session.pointVenteId != null) {
       return session.pointVenteId;
     }
@@ -328,18 +285,13 @@ class CaissePageState extends State<CaissePage> {
       return null;
     }
 
-    final db =
-        await DatabaseHelper.obtenirBase();
+    final db = await DatabaseHelper.obtenirBase();
 
     final resultats = await db.query(
       DatabaseTables.equipe,
-      columns: [
-        'point_de_vente_id',
-      ],
+      columns: ['point_de_vente_id'],
       where: 'id = ?',
-      whereArgs: [
-        session.boutiqueId,
-      ],
+      whereArgs: [session.boutiqueId],
       limit: 1,
     );
 
@@ -347,8 +299,7 @@ class CaissePageState extends State<CaissePage> {
       return null;
     }
 
-    final valeur =
-        resultats.first['point_de_vente_id'];
+    final valeur = resultats.first['point_de_vente_id'];
 
     if (valeur == null) {
       return null;
@@ -358,47 +309,51 @@ class CaissePageState extends State<CaissePage> {
       return valeur;
     }
 
-    return int.tryParse(
-      valeur.toString(),
-    );
+    return int.tryParse(valeur.toString());
   }
 
   // ============================================================
   // TRAITEMENT SCAN
   // ============================================================
 
-  Future<void> _traiterScanProduit(
-    String code,
-  ) async {
+  Future<void> _traiterScanProduit(String code) async {
     if (_traitementScan || _chargement) {
       return;
     }
 
-    final sousProduit =
-        _trouverSousProduitScanne(code);
+    final sousProduit = _trouverSousProduitScanne(code);
 
     if (sousProduit == null) {
+      await JournalErreurs.enregistrer(
+        type: 'scan_produit_introuvable',
+        service: 'caisse / scanner',
+        erreur: StateError('Produit non retrouvé pour le code scanné : $code'),
+        contexte: {'code_scanné': code},
+      );
       if (!mounted) {
         return;
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Produit introuvable pour le code scanné : $code',
-          ),
+          content: Text('Produit introuvable pour le code scanné : $code'),
         ),
       );
 
       return;
     }
 
-    final produit =
-        _obtenirProduitParent(
-      sousProduit,
-    );
+    final produit = _obtenirProduitParent(sousProduit);
 
     if (produit == null) {
+      await JournalErreurs.enregistrer(
+        type: 'scan_parent_introuvable',
+        service: 'caisse / scanner',
+        erreur: StateError(
+          'Le produit parent du sous-produit ${sousProduit.id} est absent pour le code : $code',
+        ),
+        contexte: {'sous_produit_id': sousProduit.id, 'code_scanné': code},
+      );
       if (!mounted) {
         return;
       }
@@ -414,35 +369,41 @@ class CaissePageState extends State<CaissePage> {
       return;
     }
 
-    final session =
-        await Session.fromPreferences();
+    final session = await Session.fromPreferences();
 
     if (!mounted) {
       return;
     }
 
     if (session == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Aucune session utilisateur active.',
-          ),
+      await JournalErreurs.enregistrer(
+        type: 'session_absente_scan',
+        service: 'caisse / scanner',
+        erreur: StateError(
+          'Aucune session utilisateur active pendant le scan.',
         ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aucune session utilisateur active.')),
       );
 
       return;
     }
 
-    final pointDeVenteId =
-        await _obtenirPointDeVenteId(
-      session,
-    );
+    final pointDeVenteId = await _obtenirPointDeVenteId(session);
 
     if (!mounted) {
       return;
     }
 
     if (pointDeVenteId == null) {
+      await JournalErreurs.enregistrer(
+        type: 'point_vente_absent_scan',
+        service: 'caisse / scanner',
+        erreur: StateError('Point de vente absent pour le scan.'),
+      );
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -455,6 +416,12 @@ class CaissePageState extends State<CaissePage> {
     }
 
     if (session.utilisateurId <= 0) {
+      await JournalErreurs.enregistrer(
+        type: 'utilisateur_local_invalide_scan',
+        service: 'caisse / scanner',
+        erreur: StateError('Identifiant local invalide pendant le scan.'),
+      );
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -477,8 +444,7 @@ class CaissePageState extends State<CaissePage> {
       final prix = produit.prixActuel;
       const quantite = 1;
 
-      final montant =
-          prix * quantite;
+      final montant = prix * quantite;
 
       // --------------------------------------------------------
       // IMPORTANT :
@@ -494,8 +460,7 @@ class CaissePageState extends State<CaissePage> {
         idLocal: '',
         idDjango: null,
         userId: null,
-        encaissePar:
-            session.utilisateurId,
+        encaissePar: session.utilisateurId,
         gestionnaireId: null,
         nom: nom,
         telephone: telephone,
@@ -508,31 +473,23 @@ class CaissePageState extends State<CaissePage> {
         payer: 'Oui',
         statutLocal: 'Caisse',
         origine: 'Caisse',
-        dateCreation:
-            DateTime.now(),
+        dateCreation: DateTime.now(),
         dateValidation: null,
-        dateUpdate:
-            DateTime.now(),
+        dateUpdate: DateTime.now(),
         syncStatus: 'pending',
         syncDate: null,
         syncErreur: null,
       );
 
-      await _commandeRepository
-          .enregistrerAvecArticles(
+      await _commandeRepository.enregistrerAvecArticles(
         commande: commande,
         articles: [
           {
-            'article_id':
-                sousProduit.id,
-            'quantite':
-                quantite,
-            'prix':
-                prix,
-            'montant':
-                montant,
-            'point_de_vente_id':
-                pointDeVenteId,
+            'article_id': sousProduit.id,
+            'quantite': quantite,
+            'prix': prix,
+            'montant': montant,
+            'point_de_vente_id': pointDeVenteId,
           },
         ],
       );
@@ -548,46 +505,53 @@ class CaissePageState extends State<CaissePage> {
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Commande créée : $nom — ${produit.nom}',
-          ),
-        ),
+        SnackBar(content: Text('Commande créée : $nom — ${produit.nom}')),
       );
     } on StockIntrouvableException catch (e) {
+      await JournalErreurs.enregistrer(
+        type: 'stock_introuvable',
+        service: 'caisse / commande par scan',
+        erreur: e,
+        contexte: {'code_scanné': code},
+      );
       if (!mounted) {
         return;
       }
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            e.message,
-          ),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     } on CaisseTransactionException catch (e) {
+      await JournalErreurs.enregistrer(
+        type: 'commande_scan',
+        service: 'caisse / enregistrement local',
+        erreur: e,
+        contexte: {'code_scanné': code},
+      );
       if (!mounted) {
         return;
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Impossible de créer la commande : ${e.message}',
-          ),
+          content: Text('Impossible de créer la commande : ${e.message}'),
         ),
       );
-    } catch (e) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'commande_scan',
+        service: 'caisse / logique scan',
+        erreur: e,
+        stackTrace: st,
+        contexte: {'code_scanné': code},
+      );
       if (!mounted) {
         return;
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Impossible de créer la commande depuis le scan : $e',
-          ),
+          content: Text('Impossible de créer la commande depuis le scan : $e'),
         ),
       );
     } finally {
@@ -604,22 +568,19 @@ class CaissePageState extends State<CaissePage> {
   // ============================================================
 
   Future<void> _ouvrirAjoutCommande() async {
-    final commande =
-        await showDialog<Commande>(
+    final commande = await showDialog<Commande>(
       context: context,
       barrierDismissible: false,
       builder: (context) {
         return AjouterCommandeDialog(
           produits: _produits,
           sousProduits: _sousProduits,
-          commandeRepository:
-              _commandeRepository,
+          commandeRepository: _commandeRepository,
         );
       },
     );
 
-    if (!mounted ||
-        commande == null) {
+    if (!mounted || commande == null) {
       return;
     }
 
@@ -630,16 +591,9 @@ class CaissePageState extends State<CaissePage> {
   // OUVRIR DETAIL
   // ============================================================
 
-  Future<void> _ouvrirCommande(
-    Commande commande,
-  ) async {
+  Future<void> _ouvrirCommande(Commande commande) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            DetailCommandePage(
-          commande: commande,
-        ),
-      ),
+      MaterialPageRoute(builder: (_) => DetailCommandePage(commande: commande)),
     );
 
     if (!mounted) {
@@ -653,9 +607,7 @@ class CaissePageState extends State<CaissePage> {
   // VALIDATION LOCALE + SYNCHRONISATION
   // ============================================================
 
-  Future<void> _validerCommande(
-    Commande commande,
-  ) async {
+  Future<void> _validerCommande(Commande commande) async {
     // ----------------------------------------------------------
     // Une seule validation est autorisée depuis Caisse.
     // ----------------------------------------------------------
@@ -703,8 +655,7 @@ class CaissePageState extends State<CaissePage> {
       // confirme la vente.
       // --------------------------------------------------------
 
-      final commandeValidee =
-          await _commandeRepository.validerLocalement(
+      final commandeValidee = await _commandeRepository.validerLocalement(
         commande.id!,
       );
 
@@ -730,9 +681,7 @@ class CaissePageState extends State<CaissePage> {
       // --------------------------------------------------------
 
       try {
-        await _commandeSyncService.synchroniserCommande(
-          commandeValidee,
-        );
+        await _commandeSyncService.synchroniserCommande(commandeValidee);
 
         if (!mounted) {
           return;
@@ -754,10 +703,14 @@ class CaissePageState extends State<CaissePage> {
 
         try {
           await widget.onFactureSynchronisee?.call();
-        } catch (e) {
-          debugPrint(
-            'Erreur lors de l’actualisation des factures : $e',
+        } catch (e, st) {
+          await JournalErreurs.enregistrer(
+            type: 'actualisation_factures',
+            service: 'après synchronisation commande',
+            erreur: e,
+            stackTrace: st,
           );
+          debugPrint('Erreur lors de l’actualisation des factures : $e');
         }
 
         if (!mounted) {
@@ -765,13 +718,15 @@ class CaissePageState extends State<CaissePage> {
         }
 
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Facture synchronisée avec succès.',
-            ),
-          ),
+          const SnackBar(content: Text('Facture synchronisée avec succès.')),
         );
       } on CommandeSyncException catch (e) {
+        await JournalErreurs.enregistrer(
+          type: 'envoi_commande_serveur',
+          service: 'caisse / validation',
+          erreur: e,
+          stackTrace: StackTrace.current,
+        );
         // ------------------------------------------------------
         // IMPORTANT :
         //
@@ -786,9 +741,7 @@ class CaissePageState extends State<CaissePage> {
         // Elle pourra être synchronisée plus tard.
         // ------------------------------------------------------
 
-        debugPrint(
-          'Synchronisation différée : ${e.message}',
-        );
+        debugPrint('Synchronisation différée : ${e.message}');
 
         if (!mounted) {
           return;
@@ -810,6 +763,12 @@ class CaissePageState extends State<CaissePage> {
         );
       }
     } on CaisseTransactionException catch (e) {
+      await JournalErreurs.enregistrer(
+        type: 'validation_commande',
+        service: 'caisse / enregistrement local',
+        erreur: e,
+        stackTrace: StackTrace.current,
+      );
       if (!mounted) {
         return;
       }
@@ -828,7 +787,13 @@ class CaissePageState extends State<CaissePage> {
           ),
         ),
       );
-    } catch (e) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'validation_commande',
+        service: 'caisse / logique',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) {
         return;
       }
@@ -841,9 +806,7 @@ class CaissePageState extends State<CaissePage> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            'Impossible de valider la commande localement : $e',
-          ),
+          content: Text('Impossible de valider la commande localement : $e'),
         ),
       );
     }
@@ -853,27 +816,19 @@ class CaissePageState extends State<CaissePage> {
   // ANNULATION / SUPPRESSION
   // ============================================================
 
-  Future<void> _annulerCommande(
-    Commande commande,
-  ) async {
+  Future<void> _annulerCommande(Commande commande) async {
     if (commande.id == null) {
       return;
     }
 
-    final estCaisse =
-        commande.statutLocal ==
-            'Caisse';
+    final estCaisse = commande.statutLocal == 'Caisse';
 
     final estFactureEnAttente =
-        commande.statutLocal ==
-                'Facture' &&
-            commande.syncStatus !=
-                'synced' &&
-            commande.idDjango ==
-                null;
+        commande.statutLocal == 'Facture' &&
+        commande.syncStatus != 'synced' &&
+        commande.idDjango == null;
 
-    if (!estCaisse &&
-        !estFactureEnAttente) {
+    if (!estCaisse && !estFactureEnAttente) {
       return;
     }
 
@@ -882,32 +837,23 @@ class CaissePageState extends State<CaissePage> {
     // ==========================================================
 
     if (estCaisse) {
-      final confirmer =
-          await _afficherConfirmation(
-        titre:
-            'Supprimer la commande',
+      final confirmer = await _afficherConfirmation(
+        titre: 'Supprimer la commande',
         message:
             'Cette commande n’est pas encore validée.\n\n'
             'Elle sera définitivement supprimée de la caisse '
             'et le stock local correspondant sera restauré.',
-        icone:
-            Icons.delete_outline,
-        couleur:
-            const Color(0xFFFF3B30),
-        texteConfirmation:
-            'Supprimer',
+        icone: Icons.delete_outline,
+        couleur: const Color(0xFFFF3B30),
+        texteConfirmation: 'Supprimer',
       );
 
-      if (!confirmer ||
-          !mounted) {
+      if (!confirmer || !mounted) {
         return;
       }
 
       try {
-        await _commandeRepository
-            .supprimerAvecRestaurationStock(
-          commande.id!,
-        );
+        await _commandeRepository.supprimerAvecRestaurationStock(commande.id!);
 
         if (!mounted) {
           return;
@@ -919,26 +865,22 @@ class CaissePageState extends State<CaissePage> {
           return;
         }
 
-        ScaffoldMessenger.of(context)
-            .showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Commande supprimée.',
-            ),
-          ),
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Commande supprimée.')));
+      } catch (e, st) {
+        await JournalErreurs.enregistrer(
+          type: 'suppression_commande',
+          service: 'caisse',
+          erreur: e,
+          stackTrace: st,
         );
-      } catch (e) {
         if (!mounted) {
           return;
         }
 
-        ScaffoldMessenger.of(context)
-            .showSnackBar(
-          SnackBar(
-            content: Text(
-              'Impossible de supprimer la commande : $e',
-            ),
-          ),
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Impossible de supprimer la commande : $e')),
         );
       }
 
@@ -949,34 +891,25 @@ class CaissePageState extends State<CaissePage> {
     // ANNULATION D'UNE VALIDATION LOCALE
     // ==========================================================
 
-    final confirmer =
-        await _afficherConfirmation(
-      titre:
-          'Annuler la validation',
+    final confirmer = await _afficherConfirmation(
+      titre: 'Annuler la validation',
       message:
           'Cette facture n’a pas encore été synchronisée avec le serveur.\n\n'
           'La validation sera annulée et la commande reviendra '
           'à l’état Caisse.\n\n'
           'Le stock ne sera pas restauré, car la commande '
           'reste active dans la caisse.',
-      icone:
-          Icons.undo,
-      couleur:
-          const Color(0xFFFF3B30),
-      texteConfirmation:
-          'Annuler la validation',
+      icone: Icons.undo,
+      couleur: const Color(0xFFFF3B30),
+      texteConfirmation: 'Annuler la validation',
     );
 
-    if (!confirmer ||
-        !mounted) {
+    if (!confirmer || !mounted) {
       return;
     }
 
     try {
-      await _commandeRepository
-          .annulerValidationLocale(
-        commande.id!,
-      );
+      await _commandeRepository.annulerValidationLocale(commande.id!);
 
       if (!mounted) {
         return;
@@ -988,26 +921,26 @@ class CaissePageState extends State<CaissePage> {
         return;
       }
 
-      ScaffoldMessenger.of(context)
-          .showSnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
             'Validation annulée. La commande est de nouveau en caisse.',
           ),
         ),
       );
-    } catch (e) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'annulation_validation',
+        service: 'caisse',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) {
         return;
       }
 
-      ScaffoldMessenger.of(context)
-          .showSnackBar(
-        SnackBar(
-          content: Text(
-            'Impossible d’annuler la validation : $e',
-          ),
-        ),
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Impossible d’annuler la validation : $e')),
       );
     }
   }
@@ -1023,147 +956,91 @@ class CaissePageState extends State<CaissePage> {
     required Color couleur,
     required String texteConfirmation,
   }) async {
-    final resultat =
-        await showDialog<bool>(
+    final resultat = await showDialog<bool>(
       context: context,
       barrierDismissible: true,
       builder: (context) {
         return Dialog(
-          backgroundColor:
-              Couleurs.blanc,
-          shape:
-              RoundedRectangleBorder(
-            borderRadius:
-                BorderRadius.circular(
-              12.0,
-            ),
+          backgroundColor: Couleurs.blanc,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12.0),
           ),
           child: SizedBox(
             width: 460.0,
             child: Padding(
-              padding:
-                  const EdgeInsets.all(
-                24.0,
-              ),
+              padding: const EdgeInsets.all(24.0),
               child: Column(
-                mainAxisSize:
-                    MainAxisSize.min,
-                crossAxisAlignment:
-                    CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
                       Container(
                         width: 42.0,
                         height: 42.0,
-                        decoration:
-                            BoxDecoration(
-                          color:
-                              couleur.withValues(
-                            alpha: 0.10,
-                          ),
-                          borderRadius:
-                              BorderRadius.circular(
-                            10.0,
-                          ),
+                        decoration: BoxDecoration(
+                          color: couleur.withValues(alpha: 0.10),
+                          borderRadius: BorderRadius.circular(10.0),
                         ),
-                        child: Icon(
-                          icone,
-                          size: 21.0,
-                          color: couleur,
-                        ),
+                        child: Icon(icone, size: 21.0, color: couleur),
                       ),
-                      const SizedBox(
-                        width: 12.0,
-                      ),
+                      const SizedBox(width: 12.0),
                       Expanded(
                         child: Text(
                           titre,
-                          style:
-                              const TextStyle(
+                          style: const TextStyle(
                             fontSize: 18.0,
-                            fontWeight:
-                                FontWeight.w700,
-                            color:
-                                Couleurs.texte,
+                            fontWeight: FontWeight.w700,
+                            color: Couleurs.texte,
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(
-                    height: 18.0,
-                  ),
+                  const SizedBox(height: 18.0),
                   Text(
                     message,
-                    style:
-                        const TextStyle(
+                    style: const TextStyle(
                       fontSize: 14.0,
                       height: 1.5,
-                      color:
-                          Couleurs.muted,
+                      color: Couleurs.muted,
                     ),
                   ),
-                  const SizedBox(
-                    height: 24.0,
-                  ),
+                  const SizedBox(height: 24.0),
                   Row(
-                    mainAxisAlignment:
-                        MainAxisAlignment.end,
+                    mainAxisAlignment: MainAxisAlignment.end,
                     children: [
                       TextButton(
                         onPressed: () {
-                          Navigator.of(
-                            context,
-                          ).pop(false);
+                          Navigator.of(context).pop(false);
                         },
-                        style:
-                            TextButton.styleFrom(
-                          foregroundColor:
-                              Couleurs.muted,
-                          padding:
-                              const EdgeInsets.symmetric(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Couleurs.muted,
+                          padding: const EdgeInsets.symmetric(
                             horizontal: 16.0,
                             vertical: 11.0,
                           ),
                         ),
-                        child:
-                            const Text(
-                          'Annuler',
-                        ),
+                        child: const Text('Annuler'),
                       ),
-                      const SizedBox(
-                        width: 8.0,
-                      ),
+                      const SizedBox(width: 8.0),
                       ElevatedButton(
                         onPressed: () {
-                          Navigator.of(
-                            context,
-                          ).pop(true);
+                          Navigator.of(context).pop(true);
                         },
-                        style:
-                            ElevatedButton.styleFrom(
-                          backgroundColor:
-                              couleur,
-                          foregroundColor:
-                              Couleurs.blanc,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: couleur,
+                          foregroundColor: Couleurs.blanc,
                           elevation: 0.0,
-                          padding:
-                              const EdgeInsets.symmetric(
+                          padding: const EdgeInsets.symmetric(
                             horizontal: 18.0,
                             vertical: 11.0,
                           ),
-                          shape:
-                              RoundedRectangleBorder(
-                            borderRadius:
-                                BorderRadius.circular(
-                              8.0,
-                            ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8.0),
                           ),
                         ),
-                        child: Text(
-                          texteConfirmation,
-                        ),
+                        child: Text(texteConfirmation),
                       ),
                     ],
                   ),
@@ -1183,38 +1060,28 @@ class CaissePageState extends State<CaissePage> {
   // ============================================================
 
   List<Commande> get _commandesFiltrees {
-    final recherche =
-        _recherche
-            .trim()
-            .toLowerCase();
+    final recherche = _recherche.trim().toLowerCase();
 
     if (recherche.isEmpty) {
       return _commandes;
     }
 
-    return _commandes.where(
-      (commande) {
-        final texteRecherche = [
-          commande.id?.toString() ??
-              '',
-          commande.idLocal,
-          commande.nom,
-          commande.telephone,
-          commande.ville ?? '',
-          commande.statutLocal,
-          commande.origine,
-        ].join(' ').toLowerCase();
+    return _commandes.where((commande) {
+      final texteRecherche = [
+        commande.id?.toString() ?? '',
+        commande.idLocal,
+        commande.nom,
+        commande.telephone,
+        commande.ville ?? '',
+        commande.statutLocal,
+        commande.origine,
+      ].join(' ').toLowerCase();
 
-        return texteRecherche.contains(
-          recherche,
-        );
-      },
-    ).toList();
+      return texteRecherche.contains(recherche);
+    }).toList();
   }
 
-  String _formatMontant(
-    num montant,
-  ) {
+  String _formatMontant(num montant) {
     return '${montant.toStringAsFixed(0)} FCFA';
   }
 
@@ -1223,186 +1090,97 @@ class CaissePageState extends State<CaissePage> {
   // ============================================================
 
   @override
-  Widget build(
-    BuildContext context,
-  ) {
+  Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor:
-          Couleurs.fond,
+      backgroundColor: Couleurs.fond,
       body: Padding(
-        padding:
-            const EdgeInsets.all(
-          24.0,
-        ),
+        padding: const EdgeInsets.all(24.0),
         child: Column(
           children: [
             Row(
               children: [
                 const Text(
                   'Caisse',
-                  style:
-                      TextStyle(
+                  style: TextStyle(
                     fontSize: 24.0,
-                    fontWeight:
-                        FontWeight.w700,
-                    color:
-                        Couleurs.texte,
+                    fontWeight: FontWeight.w700,
+                    color: Couleurs.texte,
                   ),
                 ),
                 const Spacer(),
                 SizedBox(
                   width: 280.0,
                   height: 40.0,
-                  child:
-                      TextField(
-                    controller:
-                        _rechercheController,
-                    onChanged:
-                        (value) {
+                  child: TextField(
+                    controller: _rechercheController,
+                    onChanged: (value) {
                       setState(() {
-                        _recherche =
-                            value;
+                        _recherche = value;
                       });
                     },
-                    decoration:
-                        InputDecoration(
-                      hintText:
-                          'Rechercher...',
-                      prefixIcon:
-                          const Icon(
-                        Icons.search,
-                        size: 19.0,
-                      ),
-                      suffixIcon:
-                          _recherche
-                                  .isNotEmpty
-                              ? IconButton(
-                                  icon:
-                                      const Icon(
-                                    Icons.close,
-                                    size:
-                                        18.0,
-                                  ),
-                                  onPressed:
-                                      () {
-                                    _rechercheController
-                                        .clear();
+                    decoration: InputDecoration(
+                      hintText: 'Rechercher...',
+                      prefixIcon: const Icon(Icons.search, size: 19.0),
+                      suffixIcon: _recherche.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.close, size: 18.0),
+                              onPressed: () {
+                                _rechercheController.clear();
 
-                                    setState(
-                                      () {
-                                        _recherche =
-                                            '';
-                                      },
-                                    );
-                                  },
-                                )
-                              : null,
-                      filled:
-                          true,
-                      fillColor:
-                          Couleurs.blanc,
-                      contentPadding:
-                          const EdgeInsets.symmetric(
-                        horizontal:
-                            12.0,
-                        vertical:
-                            0.0,
+                                setState(() {
+                                  _recherche = '';
+                                });
+                              },
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: Couleurs.blanc,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12.0,
+                        vertical: 0.0,
                       ),
-                      border:
-                          OutlineInputBorder(
-                        borderRadius:
-                            BorderRadius.circular(
-                          8.0,
-                        ),
-                        borderSide:
-                            const BorderSide(
-                          color:
-                              Couleurs.bordure,
-                        ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8.0),
+                        borderSide: const BorderSide(color: Couleurs.bordure),
                       ),
-                      enabledBorder:
-                          OutlineInputBorder(
-                        borderRadius:
-                            BorderRadius.circular(
-                          8.0,
-                        ),
-                        borderSide:
-                            const BorderSide(
-                          color:
-                              Couleurs.bordure,
-                        ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8.0),
+                        borderSide: const BorderSide(color: Couleurs.bordure),
                       ),
-                      focusedBorder:
-                          OutlineInputBorder(
-                        borderRadius:
-                            BorderRadius.circular(
-                          8.0,
-                        ),
-                        borderSide:
-                            const BorderSide(
-                          color:
-                              Couleurs.primaire,
-                        ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8.0),
+                        borderSide: const BorderSide(color: Couleurs.primaire),
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(
-                  width: 12.0,
-                ),
+                const SizedBox(width: 12.0),
                 SizedBox(
                   height: 40.0,
-                  child:
-                      ElevatedButton.icon(
-                    onPressed:
-                        _ouvrirAjoutCommande,
-                    icon:
-                        const Icon(
-                      Icons.add,
-                      size: 18.0,
-                    ),
-                    label:
-                        const Text(
-                      'Nouvelle commande',
-                    ),
-                    style:
-                        ElevatedButton.styleFrom(
-                      backgroundColor:
-                          Couleurs.primaire,
-                      foregroundColor:
-                          Couleurs.blanc,
-                      elevation:
-                          0.0,
-                      padding:
-                          const EdgeInsets.symmetric(
-                        horizontal:
-                            16.0,
-                      ),
-                      shape:
-                          RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius.circular(
-                          8.0,
-                        ),
+                  child: ElevatedButton.icon(
+                    onPressed: _ouvrirAjoutCommande,
+                    icon: const Icon(Icons.add, size: 18.0),
+                    label: const Text('Nouvelle commande'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Couleurs.primaire,
+                      foregroundColor: Couleurs.blanc,
+                      elevation: 0.0,
+                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8.0),
                       ),
                     ),
                   ),
                 ),
               ],
             ),
-            const SizedBox(
-              height: 20.0,
-            ),
+            const SizedBox(height: 20.0),
             Expanded(
               child: _chargement
-                  ? const Center(
-                      child:
-                          CircularProgressIndicator(),
-                    )
-                  : _commandesFiltrees
-                          .isEmpty
-                      ? _buildEtatVide()
-                      : _buildTable(),
+                  ? const Center(child: CircularProgressIndicator())
+                  : _commandesFiltrees.isEmpty
+                  ? _buildEtatVide()
+                  : _buildTable(),
             ),
           ],
         ),
@@ -1416,47 +1194,23 @@ class CaissePageState extends State<CaissePage> {
 
   Widget _buildEtatVide() {
     return Container(
-      width:
-          double.infinity,
-      decoration:
-          BoxDecoration(
-        color:
-            Couleurs.blanc,
-        borderRadius:
-            BorderRadius.circular(
-          12.0,
-        ),
-        border:
-            Border.all(
-          color:
-              const Color(
-            0xFFE5E5EA,
-          ),
-        ),
-        boxShadow:
-            const [
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Couleurs.blanc,
+        borderRadius: BorderRadius.circular(12.0),
+        border: Border.all(color: const Color(0xFFE5E5EA)),
+        boxShadow: const [
           BoxShadow(
-            color:
-                Color(0x08000000),
-            blurRadius:
-                2.0,
-            offset:
-                Offset(0.0, 1.0),
+            color: Color(0x08000000),
+            blurRadius: 2.0,
+            offset: Offset(0.0, 1.0),
           ),
         ],
       ),
-      child:
-          const Center(
-        child:
-            Text(
+      child: const Center(
+        child: Text(
           'Aucune commande trouvée.',
-          style:
-              TextStyle(
-            color:
-                Couleurs.muted,
-            fontSize:
-                14.0,
-          ),
+          style: TextStyle(color: Couleurs.muted, fontSize: 14.0),
         ),
       ),
     );
@@ -1467,193 +1221,92 @@ class CaissePageState extends State<CaissePage> {
   // ============================================================
 
   Widget _buildTable() {
-    final commandes =
-        _commandesFiltrees;
+    final commandes = _commandesFiltrees;
 
     return LayoutBuilder(
-      builder: (
-        BuildContext context,
-        BoxConstraints contraintes,
-      ) {
-        const double largeurMinimum =
-            850.0;
+      builder: (BuildContext context, BoxConstraints contraintes) {
+        const double largeurMinimum = 850.0;
 
-        final largeurTableau =
-            contraintes.maxWidth >
-                    largeurMinimum
-                ? contraintes.maxWidth
-                : largeurMinimum;
+        final largeurTableau = contraintes.maxWidth > largeurMinimum
+            ? contraintes.maxWidth
+            : largeurMinimum;
 
         return Container(
-          width:
-              double.infinity,
-          decoration:
-              BoxDecoration(
-            color:
-                Couleurs.blanc,
-            borderRadius:
-                BorderRadius.circular(
-              12.0,
-            ),
-            border:
-                Border.all(
-              color:
-                  const Color(
-                0xFFE5E5EA,
-              ),
-            ),
-            boxShadow:
-                const [
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: Couleurs.blanc,
+            borderRadius: BorderRadius.circular(12.0),
+            border: Border.all(color: const Color(0xFFE5E5EA)),
+            boxShadow: const [
               BoxShadow(
-                color:
-                    Color(0x08000000),
-                blurRadius:
-                    2.0,
-                offset:
-                    Offset(0.0, 1.0),
+                color: Color(0x08000000),
+                blurRadius: 2.0,
+                offset: Offset(0.0, 1.0),
               ),
             ],
           ),
-          child:
-              ClipRRect(
-            borderRadius:
-                BorderRadius.circular(
-              12.0,
-            ),
-            child:
-                SingleChildScrollView(
-              scrollDirection:
-                  Axis.horizontal,
-              child:
-                  SizedBox(
-                width:
-                    largeurTableau,
-                child:
-                    Column(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12.0),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: largeurTableau,
+                child: Column(
                   children: [
                     Container(
-                      height:
-                          50.0,
-                      color:
-                          Couleurs.blanc,
-                      child:
-                          const Row(
+                      height: 50.0,
+                      color: Couleurs.blanc,
+                      child: const Row(
                         children: [
+                          _EnteteCell(texte: 'No', flex: 70),
+                          _EnteteCell(texte: 'Nom', flex: 180),
+                          _EnteteCell(texte: 'Montant', flex: 130),
+                          _EnteteCell(texte: 'Remise', flex: 110),
+                          _EnteteCell(texte: 'Total', flex: 130),
                           _EnteteCell(
-                            texte:
-                                'No',
-                            flex:
-                                70,
-                          ),
-                          _EnteteCell(
-                            texte:
-                                'Nom',
-                            flex:
-                                180,
-                          ),
-                          _EnteteCell(
-                            texte:
-                                'Montant',
-                            flex:
-                                130,
-                          ),
-                          _EnteteCell(
-                            texte:
-                                'Remise',
-                            flex:
-                                110,
-                          ),
-                          _EnteteCell(
-                            texte:
-                                'Total',
-                            flex:
-                                130,
-                          ),
-                          _EnteteCell(
-                            texte:
-                                'Actions',
-                            flex:
-                                230,
-                            centrer:
-                                true,
+                            texte: 'Actions',
+                            flex: 230,
+                            centrer: true,
                           ),
                         ],
                       ),
                     ),
-                    Container(
-                      height:
-                          1.0,
-                      color:
-                          const Color(
-                        0xFFE5E5EA,
-                      ),
-                    ),
+                    Container(height: 1.0, color: const Color(0xFFE5E5EA)),
                     Expanded(
-                      child:
-                          ListView.separated(
-                        padding:
-                            EdgeInsets.zero,
-                        itemCount:
-                            commandes.length,
-                        separatorBuilder:
-                            (_, __) {
+                      child: ListView.separated(
+                        padding: EdgeInsets.zero,
+                        itemCount: commandes.length,
+                        separatorBuilder: (_, __) {
                           return Container(
-                            height:
-                                1.0,
-                            color:
-                                const Color(
-                              0xFFEEEEEE,
-                            ),
+                            height: 1.0,
+                            color: const Color(0xFFEEEEEE),
                           );
                         },
-                        itemBuilder:
-                            (
-                          context,
-                          index,
-                        ) {
-                          final commande =
-                              commandes[index];
+                        itemBuilder: (context, index) {
+                          final commande = commandes[index];
 
                           final peutAnnuler =
-                              commande.statutLocal ==
-                                      'Caisse' ||
-                                  (
-                                    commande.statutLocal ==
-                                        'Facture' &&
-                                    commande.syncStatus !=
-                                        'synced' &&
-                                    commande.idDjango ==
-                                        null
-                                  );
+                              commande.statutLocal == 'Caisse' ||
+                              (commande.statutLocal == 'Facture' &&
+                                  commande.syncStatus != 'synced' &&
+                                  commande.idDjango == null);
 
                           return _LigneCommande(
-                            commande:
-                                commande,
-                            formatMontant:
-                                _formatMontant,
-                            onOuvrir:
-                                () {
-                              _ouvrirCommande(
-                                commande,
-                              );
+                            commande: commande,
+                            formatMontant: _formatMontant,
+                            onOuvrir: () {
+                              _ouvrirCommande(commande);
                             },
-                            onValider:
-                                commande.statutLocal ==
-                                        'Caisse'
-                                    ? () {
-                                        _validerCommande(
-                                          commande,
-                                        );
-                                      }
-                                    : null,
-                            onAnnuler:
-                                peutAnnuler
-                                    ? () {
-                                        _annulerCommande(
-                                          commande,
-                                        );
-                                      }
-                                    : null,
+                            onValider: commande.statutLocal == 'Caisse'
+                                ? () {
+                                    _validerCommande(commande);
+                                  }
+                                : null,
+                            onAnnuler: peutAnnuler
+                                ? () {
+                                    _annulerCommande(commande);
+                                  }
+                                : null,
                           );
                         },
                       ),
@@ -1673,12 +1326,10 @@ class CaissePageState extends State<CaissePage> {
 // LIGNE COMMANDE
 // ================================================================
 
-class _LigneCommande
-    extends StatefulWidget {
+class _LigneCommande extends StatefulWidget {
   final Commande commande;
 
-  final String Function(num)
-      formatMontant;
+  final String Function(num) formatMontant;
 
   final VoidCallback onOuvrir;
 
@@ -1695,21 +1346,16 @@ class _LigneCommande
   });
 
   @override
-  State<_LigneCommande> createState() =>
-      _LigneCommandeState();
+  State<_LigneCommande> createState() => _LigneCommandeState();
 }
 
-class _LigneCommandeState
-    extends State<_LigneCommande> {
+class _LigneCommandeState extends State<_LigneCommande> {
   bool _survol = false;
 
   @override
-  Widget build(
-    BuildContext context,
-  ) {
+  Widget build(BuildContext context) {
     return MouseRegion(
-      cursor:
-          SystemMouseCursors.click,
+      cursor: SystemMouseCursors.click,
       onEnter: (_) {
         setState(() {
           _survol = true;
@@ -1721,145 +1367,69 @@ class _LigneCommandeState
         });
       },
       child: Material(
-        color: _survol
-            ? const Color(
-                0xFFF8F8FA,
-              )
-            : Couleurs.blanc,
+        color: _survol ? const Color(0xFFF8F8FA) : Couleurs.blanc,
         child: InkWell(
-          onTap:
-              widget.onOuvrir,
-          hoverColor:
-              const Color(
-            0xFFF8F8FA,
-          ),
-          splashColor:
-              Couleurs.primaire.withValues(
-            alpha: 0.04,
-          ),
-          highlightColor:
-              Couleurs.primaire.withValues(
-            alpha: 0.025,
-          ),
+          onTap: widget.onOuvrir,
+          hoverColor: const Color(0xFFF8F8FA),
+          splashColor: Couleurs.primaire.withValues(alpha: 0.04),
+          highlightColor: Couleurs.primaire.withValues(alpha: 0.025),
           child: SizedBox(
-            height:
-                62.0,
+            height: 62.0,
             child: Row(
               children: [
                 _CorpsCell(
-                  texte:
-                      '${widget.commande.id ?? ''}',
-                  flex:
-                      70,
-                  poids:
-                      FontWeight.w600,
-                  couleur:
-                      const Color(
-                    0xFF1D1D1F,
-                  ),
+                  texte: '${widget.commande.id ?? ''}',
+                  flex: 70,
+                  poids: FontWeight.w600,
+                  couleur: const Color(0xFF1D1D1F),
                 ),
                 _CorpsCell(
-                  texte:
-                      widget.commande.nom.isEmpty
-                          ? '-'
-                          : widget.commande.nom,
-                  flex:
-                      180,
-                  poids:
-                      FontWeight.w500,
-                  couleur:
-                      const Color(
-                    0xFF6E6E73,
-                  ),
+                  texte: widget.commande.nom.isEmpty
+                      ? '-'
+                      : widget.commande.nom,
+                  flex: 180,
+                  poids: FontWeight.w500,
+                  couleur: const Color(0xFF6E6E73),
                 ),
                 _CorpsCell(
-                  texte:
-                      widget.formatMontant(
-                    widget.commande.montant,
-                  ),
-                  flex:
-                      130,
-                  couleur:
-                      const Color(
-                    0xFF6E6E73,
-                  ),
-                  nowrap:
-                      true,
+                  texte: widget.formatMontant(widget.commande.montant),
+                  flex: 130,
+                  couleur: const Color(0xFF6E6E73),
+                  nowrap: true,
                 ),
                 _CorpsCell(
-                  texte:
-                      widget.formatMontant(
-                    widget.commande.remise,
-                  ),
-                  flex:
-                      110,
-                  couleur:
-                      const Color(
-                    0xFF6E6E73,
-                  ),
-                  nowrap:
-                      true,
+                  texte: widget.formatMontant(widget.commande.remise),
+                  flex: 110,
+                  couleur: const Color(0xFF6E6E73),
+                  nowrap: true,
                 ),
                 _CorpsCell(
-                  texte:
-                      widget.formatMontant(
-                    widget.commande.total,
-                  ),
-                  flex:
-                      130,
-                  couleur:
-                      const Color(
-                    0xFF6E6E73,
-                  ),
-                  nowrap:
-                      true,
+                  texte: widget.formatMontant(widget.commande.total),
+                  flex: 130,
+                  couleur: const Color(0xFF6E6E73),
+                  nowrap: true,
                 ),
                 Expanded(
-                  flex:
-                      230,
-                  child:
-                      GestureDetector(
-                    onTap:
-                        () {},
-                    child:
-                        Padding(
-                      padding:
-                          const EdgeInsets.symmetric(
-                        horizontal:
-                            22.0,
-                      ),
-                      child:
-                          Row(
-                        mainAxisAlignment:
-                            MainAxisAlignment.center,
+                  flex: 230,
+                  child: GestureDetector(
+                    onTap: () {},
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 22.0),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           _ActionButton(
-                            tooltip:
-                                'Valider la commande',
-                            icon:
-                                Icons.check,
-                            backgroundColor:
-                                const Color(
-                              0xFF34C759,
-                            ),
-                            onPressed:
-                                widget.onValider,
+                            tooltip: 'Valider la commande',
+                            icon: Icons.check,
+                            backgroundColor: const Color(0xFF34C759),
+                            onPressed: widget.onValider,
                           ),
-                          const SizedBox(
-                            width:
-                                4.0,
-                          ),
+                          const SizedBox(width: 4.0),
                           _ActionButton(
-                            tooltip:
-                                'Supprimer la commande',
-                            icon:
-                                Icons.close,
-                            backgroundColor:
-                                const Color(
-                              0xFFFF3B30,
-                            ),
-                            onPressed:
-                                widget.onAnnuler,
+                            tooltip: 'Supprimer la commande',
+                            icon: Icons.close,
+                            backgroundColor: const Color(0xFFFF3B30),
+                            onPressed: widget.onAnnuler,
                           ),
                         ],
                       ),
@@ -1879,8 +1449,7 @@ class _LigneCommandeState
 // ACTION BUTTON
 // ================================================================
 
-class _ActionButton
-    extends StatelessWidget {
+class _ActionButton extends StatelessWidget {
   final String tooltip;
 
   final IconData icon;
@@ -1897,53 +1466,23 @@ class _ActionButton
   });
 
   @override
-  Widget build(
-    BuildContext context,
-  ) {
-    final actif =
-        onPressed != null;
+  Widget build(BuildContext context) {
+    final actif = onPressed != null;
 
     return Tooltip(
-      message:
-          tooltip,
-      child:
-          Material(
-        color:
-            actif
-                ? backgroundColor
-                : backgroundColor.withValues(
-                    alpha:
-                        0.35,
-                  ),
-        borderRadius:
-            BorderRadius.circular(
-          7.0,
-        ),
-        child:
-            InkWell(
-          borderRadius:
-              BorderRadius.circular(
-            7.0,
-          ),
-          onTap:
-              onPressed,
-          child:
-              SizedBox(
-            width:
-                34.0,
-            height:
-                34.0,
-            child:
-                Center(
-              child:
-                  Icon(
-                icon,
-                size:
-                    15.0,
-                color:
-                    Couleurs.blanc,
-              ),
-            ),
+      message: tooltip,
+      child: Material(
+        color: actif
+            ? backgroundColor
+            : backgroundColor.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(7.0),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(7.0),
+          onTap: onPressed,
+          child: SizedBox(
+            width: 34.0,
+            height: 34.0,
+            child: Center(child: Icon(icon, size: 15.0, color: Couleurs.blanc)),
           ),
         ),
       ),
@@ -1955,8 +1494,7 @@ class _ActionButton
 // ENTETE CELL
 // ================================================================
 
-class _EnteteCell
-    extends StatelessWidget {
+class _EnteteCell extends StatelessWidget {
   final String texte;
 
   final int flex;
@@ -1970,48 +1508,25 @@ class _EnteteCell
   });
 
   @override
-  Widget build(
-    BuildContext context,
-  ) {
+  Widget build(BuildContext context) {
     return Expanded(
-      flex:
-          flex,
-      child:
-          SizedBox(
-        height:
-            50.0,
-        child:
-            Padding(
-          padding:
-              EdgeInsets.only(
-            left:
-                centrer
-                    ? 0.0
-                    : 18.0,
-            right:
-                centrer
-                    ? 0.0
-                    : 18.0,
+      flex: flex,
+      child: SizedBox(
+        height: 50.0,
+        child: Padding(
+          padding: EdgeInsets.only(
+            left: centrer ? 0.0 : 18.0,
+            right: centrer ? 0.0 : 18.0,
           ),
-          child:
-              Align(
-            alignment:
-                centrer
-                    ? Alignment.center
-                    : Alignment.centerLeft,
-            child:
-                Text(
+          child: Align(
+            alignment: centrer ? Alignment.center : Alignment.centerLeft,
+            child: Text(
               texte,
-              style:
-                  const TextStyle(
-                fontSize:
-                    16.0,
-                fontWeight:
-                    FontWeight.w900,
-                color:
-                    Couleurs.primaire,
-                letterSpacing:
-                    -0.1,
+              style: const TextStyle(
+                fontSize: 16.0,
+                fontWeight: FontWeight.w900,
+                color: Couleurs.primaire,
+                letterSpacing: -0.1,
               ),
             ),
           ),
@@ -2025,8 +1540,7 @@ class _EnteteCell
 // CORPS CELL
 // ================================================================
 
-class _CorpsCell
-    extends StatelessWidget {
+class _CorpsCell extends StatelessWidget {
   final String texte;
 
   final int flex;
@@ -2040,56 +1554,31 @@ class _CorpsCell
   const _CorpsCell({
     required this.texte,
     required this.flex,
-    this.poids =
-        FontWeight.w400,
-    this.couleur =
-        const Color(
-      0xFF3A3A3C,
-    ),
+    this.poids = FontWeight.w400,
+    this.couleur = const Color(0xFF3A3A3C),
     this.nowrap = false,
   });
 
   @override
-  Widget build(
-    BuildContext context,
-  ) {
+  Widget build(BuildContext context) {
     return Expanded(
-      flex:
-          flex,
-      child:
-          SizedBox(
-        height:
-            62.0,
-        child:
-            Padding(
-          padding:
-              const EdgeInsets.symmetric(
-            horizontal:
-                18.0,
-          ),
-          child:
-              Align(
-            alignment:
-                Alignment.centerLeft,
-            child:
-                Text(
+      flex: flex,
+      child: SizedBox(
+        height: 62.0,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18.0),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
               texte,
-              maxLines:
-                  1,
-              overflow:
-                  TextOverflow.ellipsis,
-              softWrap:
-                  !nowrap,
-              style:
-                  TextStyle(
-                fontSize:
-                    14.0,
-                height:
-                    1.35,
-                fontWeight:
-                    poids,
-                color:
-                    couleur,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              softWrap: !nowrap,
+              style: TextStyle(
+                fontSize: 14.0,
+                height: 1.35,
+                fontWeight: poids,
+                color: couleur,
               ),
             ),
           ),
@@ -2103,15 +1592,12 @@ class _CorpsCell
 // AJOUTER COMMANDE
 // ================================================================
 
-class AjouterCommandeDialog
-    extends StatefulWidget {
+class AjouterCommandeDialog extends StatefulWidget {
   final List<Produit> produits;
 
-  final List<SousProduit>
-      sousProduits;
+  final List<SousProduit> sousProduits;
 
-  final CommandeRepository
-      commandeRepository;
+  final CommandeRepository commandeRepository;
 
   const AjouterCommandeDialog({
     super.key,
@@ -2121,46 +1607,33 @@ class AjouterCommandeDialog
   });
 
   @override
-  State<AjouterCommandeDialog> createState() =>
-      _AjouterCommandeDialogState();
+  State<AjouterCommandeDialog> createState() => _AjouterCommandeDialogState();
 }
 
-class _AjouterCommandeDialogState
-    extends State<AjouterCommandeDialog> {
-  final TextEditingController
-      _produitController =
-      TextEditingController();
+class _AjouterCommandeDialogState extends State<AjouterCommandeDialog> {
+  final TextEditingController _produitController = TextEditingController();
 
-  final TextEditingController
-      _quantiteController =
-      TextEditingController(
-    text:
-        '1',
+  final TextEditingController _quantiteController = TextEditingController(
+    text: '1',
   );
 
-  final TextEditingController
-      _montantController =
-      TextEditingController();
+  final TextEditingController _montantController = TextEditingController();
 
-  final TextEditingController
-      _nomController =
-      TextEditingController();
+  final TextEditingController _nomController = TextEditingController(
+    text: 'Particulier',
+  );
 
-  final TextEditingController
-      _telephoneController =
-      TextEditingController();
+  final TextEditingController _telephoneController = TextEditingController(
+    text: '+226 00 00 00 00',
+  );
 
-  SousProduit?
-      _sousProduitSelectionne;
+  SousProduit? _sousProduitSelectionne;
 
-  Produit?
-      _produitSelectionne;
+  Produit? _produitSelectionne;
 
-  bool _afficherSuggestions =
-      false;
+  bool _afficherSuggestions = false;
 
-  bool _enregistrement =
-      false;
+  bool _enregistrement = false;
 
   @override
   void dispose() {
@@ -2173,13 +1646,9 @@ class _AjouterCommandeDialogState
     super.dispose();
   }
 
-  Produit? _obtenirProduitParent(
-    SousProduit sousProduit,
-  ) {
-    for (final produit
-        in widget.produits) {
-      if (produit.id ==
-          sousProduit.produitId) {
+  Produit? _obtenirProduitParent(SousProduit sousProduit) {
+    for (final produit in widget.produits) {
+      if (produit.id == sousProduit.produitId) {
         return produit;
       }
     }
@@ -2187,196 +1656,110 @@ class _AjouterCommandeDialogState
     return null;
   }
 
-  List<SousProduit>
-      get _sousProduitsFiltres {
-    final recherche =
-        _produitController.text
-            .trim()
-            .toLowerCase();
+  List<SousProduit> get _sousProduitsFiltres {
+    final recherche = _produitController.text.trim().toLowerCase();
 
-    final sousProduitsDisponibles =
-        widget.sousProduits.toList();
+    final sousProduitsDisponibles = widget.sousProduits.toList();
 
     if (recherche.isEmpty) {
       return sousProduitsDisponibles;
     }
 
-    return sousProduitsDisponibles.where(
-      (sousProduit) {
-        final produit =
-            _obtenirProduitParent(
-          sousProduit,
-        );
+    return sousProduitsDisponibles.where((sousProduit) {
+      final produit = _obtenirProduitParent(sousProduit);
 
-        final texte = [
-          produit?.nom ?? '',
-          sousProduit.couleur,
-          sousProduit.pointure,
-          sousProduit.identifiant,
-          sousProduit.numero ?? '',
-          sousProduit.id.toString(),
-        ].join(' ').toLowerCase();
+      final texte = [
+        produit?.nom ?? '',
+        sousProduit.couleur,
+        sousProduit.pointure,
+        sousProduit.identifiant,
+        sousProduit.numero ?? '',
+        sousProduit.id.toString(),
+      ].join(' ').toLowerCase();
 
-        return texte.contains(
-          recherche,
-        );
-      },
-    ).toList();
+      return texte.contains(recherche);
+    }).toList();
   }
 
-  void _selectionnerSousProduit(
-    SousProduit sousProduit,
-  ) {
-    final produit =
-        _obtenirProduitParent(
-      sousProduit,
-    );
+  void _selectionnerSousProduit(SousProduit sousProduit) {
+    final produit = _obtenirProduitParent(sousProduit);
 
     if (produit == null) {
-      _afficherErreur(
-        'Le produit parent de ce sous-produit est introuvable.',
-      );
+      _afficherErreur('Le produit parent de ce sous-produit est introuvable.');
 
       return;
     }
 
-    setState(() {
-      _sousProduitSelectionne =
-          sousProduit;
-
-      _produitSelectionne =
-          produit;
-
-      _produitController.text =
-          _texteSousProduit(
-        sousProduit,
-        produit,
+    final codeSousProduit = sousProduit.numero?.trim() ?? '';
+    if (codeSousProduit.isEmpty) {
+      _afficherErreur(
+        'Ce sous-produit ne possède pas de numéro de code-barres.',
       );
+      return;
+    }
 
-      _afficherSuggestions =
-          false;
+    setState(() {
+      _sousProduitSelectionne = sousProduit;
+
+      _produitSelectionne = produit;
+
+      _produitController.text = codeSousProduit;
+
+      _afficherSuggestions = false;
     });
 
     _mettreAJourMontant();
   }
 
-  String _texteSousProduit(
-    SousProduit sousProduit,
-    Produit produit,
-  ) {
-    final elements =
-        <String>[
-      produit.nom,
-    ];
-
-    if (sousProduit.couleur
-        .trim()
-        .isNotEmpty) {
-      elements.add(
-        sousProduit.couleur,
-      );
-    }
-
-    if (sousProduit.pointure
-        .trim()
-        .isNotEmpty) {
-      elements.add(
-        sousProduit.pointure,
-      );
-    }
-
-    if (sousProduit.numero !=
-            null &&
-        sousProduit.numero!
-            .trim()
-            .isNotEmpty) {
-      elements.add(
-        sousProduit.numero!,
-      );
-    }
-
-    return elements.join(
-      ' - ',
-    );
-  }
-
   void _mettreAJourMontant() {
-    final produit =
-        _produitSelectionne;
+    final produit = _produitSelectionne;
 
     if (produit == null) {
       _montantController.clear();
       return;
     }
 
-    final quantite =
-        int.tryParse(
-              _quantiteController.text.trim(),
-            ) ??
-            1;
+    final quantite = int.tryParse(_quantiteController.text.trim()) ?? 1;
 
-    final montant =
-        produit.prixActuel *
-            quantite.toDouble();
+    final montant = produit.prixActuel * quantite.toDouble();
 
-    _montantController.text =
-        montant.toStringAsFixed(
-      0,
-    );
+    _montantController.text = montant.toStringAsFixed(0);
   }
 
   int _obtenirQuantite() {
-    final quantite =
-        int.tryParse(
-      _quantiteController.text.trim(),
-    );
+    final quantite = int.tryParse(_quantiteController.text.trim());
 
-    if (quantite == null ||
-        quantite <= 0) {
+    if (quantite == null || quantite <= 0) {
       return 0;
     }
 
     return quantite;
   }
 
-  Future<int?> _obtenirPointDeVenteId(
-    Session session,
-  ) async {
-    if (session.pointVenteId !=
-        null) {
+  Future<int?> _obtenirPointDeVenteId(Session session) async {
+    if (session.pointVenteId != null) {
       return session.pointVenteId;
     }
 
-    if (session.boutiqueId ==
-        null) {
+    if (session.boutiqueId == null) {
       return null;
     }
 
-    final db =
-        await DatabaseHelper.obtenirBase();
+    final db = await DatabaseHelper.obtenirBase();
 
-    final resultats =
-        await db.query(
+    final resultats = await db.query(
       DatabaseTables.equipe,
-      columns: [
-        'point_de_vente_id',
-      ],
-      where:
-          'id = ?',
-      whereArgs: [
-        session.boutiqueId,
-      ],
-      limit:
-          1,
+      columns: ['point_de_vente_id'],
+      where: 'id = ?',
+      whereArgs: [session.boutiqueId],
+      limit: 1,
     );
 
     if (resultats.isEmpty) {
       return null;
     }
 
-    final valeur =
-        resultats.first[
-            'point_de_vente_id'];
+    final valeur = resultats.first['point_de_vente_id'];
 
     if (valeur == null) {
       return null;
@@ -2386,9 +1769,7 @@ class _AjouterCommandeDialogState
       return valeur;
     }
 
-    return int.tryParse(
-      valeur.toString(),
-    );
+    return int.tryParse(valeur.toString());
   }
 
   Future<void> _confirmer() async {
@@ -2396,73 +1777,53 @@ class _AjouterCommandeDialogState
       return;
     }
 
-    final sousProduit =
-        _sousProduitSelectionne;
+    final sousProduit = _sousProduitSelectionne;
 
-    final produit =
-        _produitSelectionne;
+    final produit = _produitSelectionne;
 
-    if (sousProduit == null ||
-        produit == null) {
-      _afficherErreur(
-        'Veuillez sélectionner un sous-produit.',
-      );
+    if (sousProduit == null || produit == null) {
+      _afficherErreur('Veuillez sélectionner un sous-produit.');
 
       return;
     }
 
-    final quantite =
-        _obtenirQuantite();
+    final quantite = _obtenirQuantite();
 
     if (quantite <= 0) {
-      _afficherErreur(
-        'La quantité doit être supérieure à zéro.',
-      );
+      _afficherErreur('La quantité doit être supérieure à zéro.');
 
       return;
     }
 
-    final nom =
-        _nomController.text.trim();
+    final nom = _nomController.text.trim();
 
-    final telephone =
-        _telephoneController.text.trim();
+    final telephone = _telephoneController.text.trim();
 
     if (nom.isEmpty) {
-      _afficherErreur(
-        'Veuillez renseigner le nom du client.',
-      );
+      _afficherErreur('Veuillez renseigner le nom du client.');
 
       return;
     }
 
     if (telephone.isEmpty) {
-      _afficherErreur(
-        'Veuillez renseigner le téléphone du client.',
-      );
+      _afficherErreur('Veuillez renseigner le téléphone du client.');
 
       return;
     }
 
-    final session =
-        await Session.fromPreferences();
+    final session = await Session.fromPreferences();
 
     if (!mounted) {
       return;
     }
 
     if (session == null) {
-      _afficherErreur(
-        'Aucune session utilisateur active.',
-      );
+      _afficherErreur('Aucune session utilisateur active.');
 
       return;
     }
 
-    final pointDeVenteId =
-        await _obtenirPointDeVenteId(
-      session,
-    );
+    final pointDeVenteId = await _obtenirPointDeVenteId(session);
 
     if (!mounted) {
       return;
@@ -2493,11 +1854,9 @@ class _AjouterCommandeDialogState
     });
 
     try {
-      final prix =
-          produit.prixActuel;
+      final prix = produit.prixActuel;
 
-      final montant =
-          prix * quantite;
+      final montant = prix * quantite;
 
       // --------------------------------------------------------
       // Une nouvelle commande est créée en Caisse.
@@ -2510,141 +1869,103 @@ class _AjouterCommandeDialogState
         idLocal: '',
         idDjango: null,
         userId: null,
-        encaissePar:
-            session.utilisateurId,
+        encaissePar: session.utilisateurId,
         gestionnaireId: null,
         nom: nom,
         telephone: telephone,
         ville: null,
         deplacement: null,
-        montant:
-            montant,
+        montant: montant,
         remise: 0,
         livraison: 0,
-        total:
-            montant,
-        payer:
-            'Oui',
-        statutLocal:
-            'Caisse',
-        origine:
-            'Caisse',
-        dateCreation:
-            DateTime.now(),
-        dateValidation:
-            null,
-        dateUpdate:
-            DateTime.now(),
-        syncStatus:
-            'pending',
-        syncDate:
-            null,
-        syncErreur:
-            null,
+        total: montant,
+        payer: 'Oui',
+        statutLocal: 'Caisse',
+        origine: 'Caisse',
+        dateCreation: DateTime.now(),
+        dateValidation: null,
+        dateUpdate: DateTime.now(),
+        syncStatus: 'pending',
+        syncDate: null,
+        syncErreur: null,
       );
 
-      final commandeEnregistree =
-          await widget.commandeRepository
-              .enregistrerAvecArticles(
-        commande:
-            commande,
-        articles: [
-          {
-            'article_id':
-                sousProduit.id,
-            'quantite':
-                quantite,
-            'prix':
-                prix,
-            'montant':
-                montant,
-            'point_de_vente_id':
-                pointDeVenteId,
-          },
-        ],
-      );
+      final commandeEnregistree = await widget.commandeRepository
+          .enregistrerAvecArticles(
+            commande: commande,
+            articles: [
+              {
+                'article_id': sousProduit.id,
+                'quantite': quantite,
+                'prix': prix,
+                'montant': montant,
+                'point_de_vente_id': pointDeVenteId,
+              },
+            ],
+          );
 
       if (!mounted) {
         return;
       }
 
-      Navigator.of(context).pop(
-        commandeEnregistree,
-      );
+      Navigator.of(context).pop(commandeEnregistree);
     } on StockIntrouvableException catch (e) {
       if (!mounted) {
         return;
       }
 
       setState(() {
-        _enregistrement =
-            false;
+        _enregistrement = false;
       });
 
-      _afficherErreur(
-        e.message,
-      );
+      _afficherErreur(e.message);
     } on CaisseTransactionException catch (e) {
       if (!mounted) {
         return;
       }
 
       setState(() {
-        _enregistrement =
-            false;
+        _enregistrement = false;
       });
 
-      _afficherErreur(
-        e.message,
-      );
+      _afficherErreur(e.message);
     } catch (e) {
       if (!mounted) {
         return;
       }
 
       setState(() {
-        _enregistrement =
-            false;
+        _enregistrement = false;
       });
 
-      _afficherErreur(
-        'Impossible d’enregistrer la commande localement.\n\n$e',
-      );
+      _afficherErreur('Impossible d’enregistrer la commande localement.\n\n$e');
     }
   }
 
-  void _afficherErreur(
-    String message,
-  ) {
+  void _afficherErreur(String message) {
+    unawaited(
+      JournalErreurs.enregistrer(
+        type: 'commande_manuelle',
+        service: 'formulaire caisse',
+        erreur: StateError(message),
+      ),
+    );
     if (!mounted) {
       return;
     }
 
     showDialog<void>(
-      context:
-          context,
-      builder:
-          (context) {
+      context: context,
+      builder: (context) {
         return AlertDialog(
-          title:
-              const Text(
-            'Impossible d’enregistrer',
-          ),
-          content:
-              Text(
-            message,
-          ),
+          title: const Text('Impossible d’enregistrer'),
+          content: Text(message),
           actions: [
             TextButton(
               onPressed: () {
-                Navigator.of(
-                  context,
-                ).pop();
+                Navigator.of(context).pop();
               },
-              child:
-                  const Text(
-                'Fermer',
-              ),
+              child: const Text('Fermer'),
             ),
           ],
         );
@@ -2657,205 +1978,113 @@ class _AjouterCommandeDialogState
   // ============================================================
 
   @override
-  Widget build(
-    BuildContext context,
-  ) {
+  Widget build(BuildContext context) {
     return Dialog(
-      backgroundColor:
-          Couleurs.blanc,
-      shape:
-          RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.circular(
-          12.0,
-        ),
-      ),
-      child:
-          SizedBox(
-        width:
-            620.0,
-        child:
-            Padding(
-          padding:
-              const EdgeInsets.all(
-            24.0,
-          ),
-          child:
-              Column(
-            mainAxisSize:
-                MainAxisSize.min,
-            crossAxisAlignment:
-                CrossAxisAlignment.start,
+      backgroundColor: Couleurs.blanc,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12.0)),
+      child: SizedBox(
+        width: 620.0,
+        child: Padding(
+          padding: const EdgeInsets.all(24.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
                 'Nouvelle commande',
-                style:
-                    TextStyle(
-                  fontSize:
-                      20.0,
-                  fontWeight:
-                      FontWeight.w700,
-                  color:
-                      Couleurs.texte,
+                style: TextStyle(
+                  fontSize: 20.0,
+                  fontWeight: FontWeight.w700,
+                  color: Couleurs.texte,
                 ),
               ),
-              const SizedBox(
-                height:
-                    24.0,
-              ),
+              const SizedBox(height: 24.0),
               _buildChampProduit(),
-              const SizedBox(
-                height:
-                    16.0,
-              ),
+              const SizedBox(height: 16.0),
               Row(
                 children: [
                   Expanded(
-                    child:
-                        _buildChamp(
-                      controller:
-                          _quantiteController,
-                      label:
-                          'Quantité',
-                      hint:
-                          'Quantité',
-                      keyboardType:
-                          TextInputType.number,
-                      onChanged:
-                          (_) {
+                    child: _buildChamp(
+                      controller: _quantiteController,
+                      label: 'Quantité',
+                      hint: 'Quantité',
+                      keyboardType: TextInputType.number,
+                      onChanged: (_) {
                         _mettreAJourMontant();
                       },
                     ),
                   ),
-                  const SizedBox(
-                    width:
-                        16.0,
-                  ),
+                  const SizedBox(width: 16.0),
                   Expanded(
-                    child:
-                        _buildChamp(
-                      controller:
-                          _montantController,
-                      label:
-                          'Montant',
-                      hint:
-                          'Montant',
-                      readOnly:
-                          true,
+                    child: _buildChamp(
+                      controller: _montantController,
+                      label: 'Montant',
+                      hint: 'Montant',
+                      readOnly: true,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(
-                height:
-                    16.0,
-              ),
+              const SizedBox(height: 16.0),
               Row(
                 children: [
                   Expanded(
-                    child:
-                        _buildChamp(
-                      controller:
-                          _nomController,
-                      label:
-                          'Nom',
-                      hint:
-                          'Nom du client',
+                    child: _buildChamp(
+                      controller: _nomController,
+                      label: 'Nom',
+                      hint: 'Nom du client',
                     ),
                   ),
-                  const SizedBox(
-                    width:
-                        16.0,
-                  ),
+                  const SizedBox(width: 16.0),
                   Expanded(
-                    child:
-                        _buildChamp(
-                      controller:
-                          _telephoneController,
-                      label:
-                          'Téléphone',
-                      hint:
-                          'Téléphone',
-                      keyboardType:
-                          TextInputType.phone,
+                    child: _buildChamp(
+                      controller: _telephoneController,
+                      label: 'Téléphone',
+                      hint: 'Téléphone',
+                      keyboardType: TextInputType.phone,
                     ),
                   ),
                 ],
               ),
-              const SizedBox(
-                height:
-                    28.0,
-              ),
+              const SizedBox(height: 28.0),
               Row(
-                mainAxisAlignment:
-                    MainAxisAlignment.end,
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
                   TextButton(
-                    onPressed:
-                        _enregistrement
-                            ? null
-                            : () {
-                                Navigator.of(
-                                  context,
-                                ).pop();
-                              },
-                    child:
-                        const Text(
-                      'Annuler',
-                    ),
+                    onPressed: _enregistrement
+                        ? null
+                        : () {
+                            Navigator.of(context).pop();
+                          },
+                    child: const Text('Annuler'),
                   ),
-                  const SizedBox(
-                    width:
-                        12.0,
-                  ),
+                  const SizedBox(width: 12.0),
                   ElevatedButton(
-                    onPressed:
-                        _enregistrement
-                            ? null
-                            : _confirmer,
-                    style:
-                        ElevatedButton.styleFrom(
-                      backgroundColor:
-                          Couleurs.primaire,
-                      foregroundColor:
-                          Couleurs.blanc,
-                      elevation:
-                          0.0,
-                      padding:
-                          const EdgeInsets.symmetric(
-                        horizontal:
-                            20.0,
-                        vertical:
-                            12.0,
+                    onPressed: _enregistrement ? null : _confirmer,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Couleurs.primaire,
+                      foregroundColor: Couleurs.blanc,
+                      elevation: 0.0,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20.0,
+                        vertical: 12.0,
                       ),
-                      shape:
-                          RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius.circular(
-                          8.0,
-                        ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8.0),
                       ),
                     ),
-                    child:
-                        _enregistrement
-                            ? const SizedBox(
-                                width:
-                                    18.0,
-                                height:
-                                    18.0,
-                                child:
-                                    CircularProgressIndicator(
-                                  strokeWidth:
-                                      2.0,
-                                  valueColor:
-                                      AlwaysStoppedAnimation<Color>(
-                                    Couleurs.blanc,
-                                  ),
-                                ),
-                              )
-                            : const Text(
-                                'Enregistrer',
+                    child: _enregistrement
+                        ? const SizedBox(
+                            width: 18.0,
+                            height: 18.0,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.0,
+                              valueColor: AlwaysStoppedAnimation<Color>(
+                                Couleurs.blanc,
                               ),
+                            ),
+                          )
+                        : const Text('Enregistrer'),
                   ),
                 ],
               ),
@@ -2872,144 +2101,78 @@ class _AjouterCommandeDialogState
 
   Widget _buildChampProduit() {
     return Column(
-      crossAxisAlignment:
-          CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
           'Produit',
-          style:
-              TextStyle(
-            fontSize:
-                13.0,
-            fontWeight:
-                FontWeight.w600,
-            color:
-                Couleurs.texte,
+          style: TextStyle(
+            fontSize: 13.0,
+            fontWeight: FontWeight.w600,
+            color: Couleurs.texte,
           ),
         ),
-        const SizedBox(
-          height:
-              7.0,
-        ),
+        const SizedBox(height: 7.0),
         TextField(
-          controller:
-              _produitController,
+          controller: _produitController,
           onTap: () {
             setState(() {
-              _afficherSuggestions =
-                  true;
+              _afficherSuggestions = true;
             });
           },
-          onChanged:
-              (_) {
+          onChanged: (_) {
             setState(() {
-              _afficherSuggestions =
-                  true;
+              _afficherSuggestions = true;
 
-              _sousProduitSelectionne =
-                  null;
+              _sousProduitSelectionne = null;
 
-              _produitSelectionne =
-                  null;
+              _produitSelectionne = null;
             });
 
             _mettreAJourMontant();
           },
-          decoration:
-              InputDecoration(
-            hintText:
-                'Rechercher un produit...',
-            prefixIcon:
-                const Icon(
-              Icons.inventory_2_outlined,
-              size:
-                  19.0,
-            ),
-            suffixIcon:
-                _sousProduitSelectionne !=
-                        null
-                    ? IconButton(
-                        tooltip:
-                            'Effacer',
-                        onPressed:
-                            () {
-                          setState(
-                            () {
-                              _produitController
-                                  .clear();
+          decoration: InputDecoration(
+            hintText: 'Rechercher un produit...',
+            prefixIcon: const Icon(Icons.inventory_2_outlined, size: 19.0),
+            suffixIcon: _sousProduitSelectionne != null
+                ? IconButton(
+                    tooltip: 'Effacer',
+                    onPressed: () {
+                      setState(() {
+                        _produitController.clear();
 
-                              _sousProduitSelectionne =
-                                  null;
+                        _sousProduitSelectionne = null;
 
-                              _produitSelectionne =
-                                  null;
+                        _produitSelectionne = null;
 
-                              _afficherSuggestions =
-                                  true;
-                            },
-                          );
+                        _afficherSuggestions = true;
+                      });
 
-                          _mettreAJourMontant();
-                        },
-                        icon:
-                            const Icon(
-                          Icons.close,
-                          size:
-                              18.0,
-                        ),
-                      )
-                    : null,
-            filled:
-                true,
-            fillColor:
-                Couleurs.blanc,
-            contentPadding:
-                const EdgeInsets.symmetric(
-              horizontal:
-                  12.0,
-              vertical:
-                  12.0,
+                      _mettreAJourMontant();
+                    },
+                    icon: const Icon(Icons.close, size: 18.0),
+                  )
+                : null,
+            filled: true,
+            fillColor: Couleurs.blanc,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12.0,
+              vertical: 12.0,
             ),
-            border:
-                OutlineInputBorder(
-              borderRadius:
-                  BorderRadius.circular(
-                8.0,
-              ),
-              borderSide:
-                  const BorderSide(
-                color:
-                    Couleurs.bordure,
-              ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8.0),
+              borderSide: const BorderSide(color: Couleurs.bordure),
             ),
-            enabledBorder:
-                OutlineInputBorder(
-              borderRadius:
-                  BorderRadius.circular(
-                8.0,
-              ),
-              borderSide:
-                  const BorderSide(
-                color:
-                    Couleurs.bordure,
-              ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8.0),
+              borderSide: const BorderSide(color: Couleurs.bordure),
             ),
-            focusedBorder:
-                OutlineInputBorder(
-              borderRadius:
-                  BorderRadius.circular(
-                8.0,
-              ),
-              borderSide:
-                  const BorderSide(
-                color:
-                    Couleurs.primaire,
-              ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8.0),
+              borderSide: const BorderSide(color: Couleurs.primaire),
             ),
           ),
         ),
-        if (_afficherSuggestions)
-          _buildSuggestions(),
+        if (_afficherSuggestions) _buildSuggestions(),
       ],
     );
   }
@@ -3019,225 +2182,112 @@ class _AjouterCommandeDialogState
   // ============================================================
 
   Widget _buildSuggestions() {
-    final suggestions =
-        _sousProduitsFiltres;
+    final suggestions = _sousProduitsFiltres;
 
     return Container(
-      margin:
-          const EdgeInsets.only(
-        top:
-            4.0,
-      ),
-      constraints:
-          const BoxConstraints(
-        maxHeight:
-            230.0,
-      ),
-      decoration:
-          BoxDecoration(
-        color:
-            Couleurs.blanc,
-        borderRadius:
-            BorderRadius.circular(
-          8.0,
-        ),
-        border:
-            Border.all(
-          color:
-              Couleurs.bordure,
-        ),
-        boxShadow:
-            const [
+      margin: const EdgeInsets.only(top: 4.0),
+      constraints: const BoxConstraints(maxHeight: 230.0),
+      decoration: BoxDecoration(
+        color: Couleurs.blanc,
+        borderRadius: BorderRadius.circular(8.0),
+        border: Border.all(color: Couleurs.bordure),
+        boxShadow: const [
           BoxShadow(
-            blurRadius:
-                12.0,
-            offset:
-                Offset(
-              0.0,
-              4.0,
-            ),
-            color:
-                Color(
-              0x18000000,
-            ),
+            blurRadius: 12.0,
+            offset: Offset(0.0, 4.0),
+            color: Color(0x18000000),
           ),
         ],
       ),
-      child:
-          suggestions.isEmpty
-              ? const Padding(
-                  padding:
-                      EdgeInsets.all(
-                    16.0,
-                  ),
-                  child:
-                      Text(
-                    'Aucun sous-produit trouvé.',
-                    style:
-                        TextStyle(
-                      color:
-                          Couleurs.muted,
-                      fontSize:
-                          13.0,
+      child: suggestions.isEmpty
+          ? const Padding(
+              padding: EdgeInsets.all(16.0),
+              child: Text(
+                'Aucun sous-produit trouvé.',
+                style: TextStyle(color: Couleurs.muted, fontSize: 13.0),
+              ),
+            )
+          : ListView.separated(
+              shrinkWrap: true,
+              itemCount: suggestions.length,
+              separatorBuilder: (_, __) =>
+                  const Divider(height: 1.0, color: Couleurs.bordure),
+              itemBuilder: (context, index) {
+                final sousProduit = suggestions[index];
+
+                final produit = _obtenirProduitParent(sousProduit);
+
+                if (produit == null) {
+                  return const SizedBox.shrink();
+                }
+
+                return InkWell(
+                  onTap: () {
+                    _selectionnerSousProduit(sousProduit);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12.0,
+                      vertical: 10.0,
                     ),
-                  ),
-                )
-              : ListView.separated(
-                  shrinkWrap:
-                      true,
-                  itemCount:
-                      suggestions.length,
-                  separatorBuilder:
-                      (_, __) =>
-                          const Divider(
-                    height:
-                        1.0,
-                    color:
-                        Couleurs.bordure,
-                  ),
-                  itemBuilder:
-                      (
-                    context,
-                    index,
-                  ) {
-                    final sousProduit =
-                        suggestions[index];
-
-                    final produit =
-                        _obtenirProduitParent(
-                      sousProduit,
-                    );
-
-                    if (produit == null) {
-                      return const SizedBox.shrink();
-                    }
-
-                    return InkWell(
-                      onTap:
-                          () {
-                        _selectionnerSousProduit(
-                          sousProduit,
-                        );
-                      },
-                      child:
-                          Padding(
-                        padding:
-                            const EdgeInsets.symmetric(
-                          horizontal:
-                              12.0,
-                          vertical:
-                              10.0,
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 34.0,
+                          height: 34.0,
+                          decoration: BoxDecoration(
+                            color: Couleurs.fond,
+                            borderRadius: BorderRadius.circular(7.0),
+                          ),
+                          child: const Icon(
+                            Icons.inventory_2_outlined,
+                            size: 18.0,
+                            color: Couleurs.primaire,
+                          ),
                         ),
-                        child:
-                            Row(
-                          children: [
-                            Container(
-                              width:
-                                  34.0,
-                              height:
-                                  34.0,
-                              decoration:
-                                  BoxDecoration(
-                                color:
-                                    Couleurs.fond,
-                                borderRadius:
-                                    BorderRadius.circular(
-                                  7.0,
+                        const SizedBox(width: 10.0),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                produit.nom,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13.0,
+                                  fontWeight: FontWeight.w600,
+                                  color: Couleurs.texte,
                                 ),
                               ),
-                              child:
-                                  const Icon(
-                                Icons.inventory_2_outlined,
-                                size:
-                                    18.0,
-                                color:
-                                    Couleurs.primaire,
+                              const SizedBox(height: 3.0),
+                              Text(
+                                sousProduit.numero?.trim().isNotEmpty == true
+                                    ? sousProduit.numero!.trim()
+                                    : 'Numéro de code-barres manquant',
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.0,
+                                  color: Couleurs.muted,
+                                ),
                               ),
-                            ),
-                            const SizedBox(
-                              width:
-                                  10.0,
-                            ),
-                            Expanded(
-                              child:
-                                  Column(
-                                crossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    produit.nom,
-                                    overflow:
-                                        TextOverflow.ellipsis,
-                                    style:
-                                        const TextStyle(
-                                      fontSize:
-                                          13.0,
-                                      fontWeight:
-                                          FontWeight.w600,
-                                      color:
-                                          Couleurs.texte,
-                                    ),
-                                  ),
-                                  const SizedBox(
-                                    height:
-                                        3.0,
-                                  ),
-                                  Text(
-                                    [
-                                      if (sousProduit
-                                          .couleur
-                                          .trim()
-                                          .isNotEmpty)
-                                        sousProduit.couleur,
-                                      if (sousProduit
-                                          .pointure
-                                          .trim()
-                                          .isNotEmpty)
-                                        sousProduit.pointure,
-                                      if (sousProduit.numero !=
-                                              null &&
-                                          sousProduit.numero!
-                                              .trim()
-                                              .isNotEmpty)
-                                        sousProduit.numero!,
-                                    ].join(
-                                      ' • ',
-                                    ),
-                                    overflow:
-                                        TextOverflow.ellipsis,
-                                    style:
-                                        const TextStyle(
-                                      fontSize:
-                                          12.0,
-                                      color:
-                                          Couleurs.muted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(
-                              width:
-                                  12.0,
-                            ),
-                            Text(
-                              '${produit.prixActuel.toStringAsFixed(0)} FCFA',
-                              style:
-                                  const TextStyle(
-                                fontSize:
-                                    12.0,
-                                fontWeight:
-                                    FontWeight.w600,
-                                color:
-                                    Couleurs.primaire,
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
-                ),
+                        const SizedBox(width: 12.0),
+                        Text(
+                          '${produit.prixActuel.toStringAsFixed(0)} FCFA',
+                          style: const TextStyle(
+                            fontSize: 12.0,
+                            fontWeight: FontWeight.w600,
+                            color: Couleurs.primaire,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
     );
   }
 
@@ -3250,91 +2300,45 @@ class _AjouterCommandeDialogState
     required String label,
     required String hint,
     TextInputType? keyboardType,
-    bool readOnly =
-        false,
+    bool readOnly = false,
     ValueChanged<String>? onChanged,
   }) {
     return Column(
-      crossAxisAlignment:
-          CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
-          style:
-              const TextStyle(
-            fontSize:
-                13.0,
-            fontWeight:
-                FontWeight.w600,
-            color:
-                Couleurs.texte,
+          style: const TextStyle(
+            fontSize: 13.0,
+            fontWeight: FontWeight.w600,
+            color: Couleurs.texte,
           ),
         ),
-        const SizedBox(
-          height:
-              7.0,
-        ),
+        const SizedBox(height: 7.0),
         TextField(
-          controller:
-              controller,
-          keyboardType:
-              keyboardType,
-          readOnly:
-              readOnly,
-          onChanged:
-              onChanged,
-          decoration:
-              InputDecoration(
-            hintText:
-                hint,
-            filled:
-                true,
-            fillColor:
-                readOnly
-                    ? Couleurs.fond
-                    : Couleurs.blanc,
-            contentPadding:
-                const EdgeInsets.symmetric(
-              horizontal:
-                  12.0,
-              vertical:
-                  12.0,
+          controller: controller,
+          keyboardType: keyboardType,
+          readOnly: readOnly,
+          onChanged: onChanged,
+          decoration: InputDecoration(
+            hintText: hint,
+            filled: true,
+            fillColor: readOnly ? Couleurs.fond : Couleurs.blanc,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 12.0,
+              vertical: 12.0,
             ),
-            border:
-                OutlineInputBorder(
-              borderRadius:
-                  BorderRadius.circular(
-                8.0,
-              ),
-              borderSide:
-                  const BorderSide(
-                color:
-                    Couleurs.bordure,
-              ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8.0),
+              borderSide: const BorderSide(color: Couleurs.bordure),
             ),
-            enabledBorder:
-                OutlineInputBorder(
-              borderRadius:
-                  BorderRadius.circular(
-                8.0,
-              ),
-              borderSide:
-                  const BorderSide(
-                color:
-                    Couleurs.bordure,
-              ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8.0),
+              borderSide: const BorderSide(color: Couleurs.bordure),
             ),
-            focusedBorder:
-                OutlineInputBorder(
-              borderRadius:
-                  BorderRadius.circular(
-                8.0,
-              ),
-              borderSide:
-                  const BorderSide(
-                color:
-                    Couleurs.primaire,
-              ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8.0),
+              borderSide: const BorderSide(color: Couleurs.primaire),
             ),
           ),
         ),

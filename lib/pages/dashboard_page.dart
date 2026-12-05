@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/dashboard_statistiques.dart';
 import '../models/facture.dart';
 import '../services/dashboard_statistiques_service.dart';
+import '../services/journal_erreurs.dart';
 import '../theme/couleurs.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -27,8 +28,7 @@ class DashboardPageState extends State<DashboardPage> {
   // SERVICE STATISTIQUES
   // ============================================================
 
-  late final DashboardStatistiquesService
-      _statistiquesService;
+  late final DashboardStatistiquesService _statistiquesService;
 
   DashboardStatistiques? _statistiques;
 
@@ -42,8 +42,7 @@ class DashboardPageState extends State<DashboardPage> {
   void initState() {
     super.initState();
 
-    _statistiquesService =
-        DashboardStatistiquesService();
+    _statistiquesService = DashboardStatistiquesService();
 
     _chargerStatistiques();
   }
@@ -58,7 +57,6 @@ class DashboardPageState extends State<DashboardPage> {
 
     super.dispose();
   }
-
 
   Future<void> actualiser() async {
     if (!mounted) return;
@@ -76,8 +74,7 @@ class DashboardPageState extends State<DashboardPage> {
 
   Future<void> _chargerStatistiques() async {
     try {
-      final statistiques =
-          await _statistiquesService.obtenirStatistiques();
+      final statistiques = await _statistiquesService.obtenirStatistiques();
 
       if (!mounted) {
         return;
@@ -87,7 +84,13 @@ class DashboardPageState extends State<DashboardPage> {
         _statistiques = statistiques;
         _chargementStatistiques = false;
       });
-    } catch (_) {
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'chargement_dashboard',
+        service: 'statistiques',
+        erreur: e,
+        stackTrace: st,
+      );
       if (!mounted) {
         return;
       }
@@ -205,9 +208,7 @@ class DashboardPageState extends State<DashboardPage> {
               Expanded(
                 child: _carteStatistique(
                   titre: 'Achats',
-                  valeur: _valeurStatistique(
-                    '$achats',
-                  ),
+                  valeur: _valeurStatistique('$achats'),
                   sousTitre: 'Aujourd’hui',
                   icone: Icons.shopping_bag_outlined,
                   couleur: Couleurs.secondaire,
@@ -219,9 +220,7 @@ class DashboardPageState extends State<DashboardPage> {
               Expanded(
                 child: _carteStatistique(
                   titre: 'Commandes',
-                  valeur: _valeurStatistique(
-                    '$commandes',
-                  ),
+                  valeur: _valeurStatistique('$commandes'),
                   sousTitre: 'Aujourd’hui',
                   icone: Icons.shopping_cart_outlined,
                   couleur: Couleurs.information,
@@ -233,9 +232,7 @@ class DashboardPageState extends State<DashboardPage> {
               Expanded(
                 child: _carteStatistique(
                   titre: 'Clients',
-                  valeur: _valeurStatistique(
-                    '$clients',
-                  ),
+                  valeur: _valeurStatistique('$clients'),
                   sousTitre: 'Aujourd’hui',
                   icone: Icons.people_outline,
                   couleur: Couleurs.succes,
@@ -271,9 +268,7 @@ class DashboardPageState extends State<DashboardPage> {
                   Expanded(
                     child: _carteStatistique(
                       titre: 'Achats',
-                      valeur: _valeurStatistique(
-                        '$achats',
-                      ),
+                      valeur: _valeurStatistique('$achats'),
                       sousTitre: 'Aujourd’hui',
                       icone: Icons.shopping_bag_outlined,
                       couleur: Couleurs.secondaire,
@@ -289,9 +284,7 @@ class DashboardPageState extends State<DashboardPage> {
                   Expanded(
                     child: _carteStatistique(
                       titre: 'Commandes',
-                      valeur: _valeurStatistique(
-                        '$commandes',
-                      ),
+                      valeur: _valeurStatistique('$commandes'),
                       sousTitre: 'Aujourd’hui',
                       icone: Icons.shopping_cart_outlined,
                       couleur: Couleurs.information,
@@ -303,9 +296,7 @@ class DashboardPageState extends State<DashboardPage> {
                   Expanded(
                     child: _carteStatistique(
                       titre: 'Clients',
-                      valeur: _valeurStatistique(
-                        '$clients',
-                      ),
+                      valeur: _valeurStatistique('$clients'),
                       sousTitre: 'Aujourd’hui',
                       icone: Icons.people_outline,
                       couleur: Couleurs.succes,
@@ -325,9 +316,7 @@ class DashboardPageState extends State<DashboardPage> {
           children: [
             _carteStatistique(
               titre: 'Ventes',
-              valeur: _valeurStatistique(
-                '${_formaterMontant(ventes)} FCFA',
-              ),
+              valeur: _valeurStatistique('${_formaterMontant(ventes)} FCFA'),
               sousTitre: 'Aujourd’hui',
               icone: Icons.point_of_sale_outlined,
               couleur: Couleurs.primaire,
@@ -337,9 +326,7 @@ class DashboardPageState extends State<DashboardPage> {
 
             _carteStatistique(
               titre: 'Achats',
-              valeur: _valeurStatistique(
-                '$achats',
-              ),
+              valeur: _valeurStatistique('$achats'),
               sousTitre: 'Aujourd’hui',
               icone: Icons.shopping_bag_outlined,
               couleur: Couleurs.secondaire,
@@ -349,9 +336,7 @@ class DashboardPageState extends State<DashboardPage> {
 
             _carteStatistique(
               titre: 'Commandes',
-              valeur: _valeurStatistique(
-                '$commandes',
-              ),
+              valeur: _valeurStatistique('$commandes'),
               sousTitre: 'Aujourd’hui',
               icone: Icons.shopping_cart_outlined,
               couleur: Couleurs.information,
@@ -361,9 +346,7 @@ class DashboardPageState extends State<DashboardPage> {
 
             _carteStatistique(
               titre: 'Clients',
-              valeur: _valeurStatistique(
-                '$clients',
-              ),
+              valeur: _valeurStatistique('$clients'),
               sousTitre: 'Aujourd’hui',
               icone: Icons.people_outline,
               couleur: Couleurs.succes,
@@ -403,33 +386,23 @@ class DashboardPageState extends State<DashboardPage> {
       decoration: BoxDecoration(
         color: Couleurs.blanc,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: Couleurs.bordure,
-        ),
+        border: Border.all(color: Couleurs.bordure),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment:
-                CrossAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Container(
                 width: 42,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: couleur.withValues(
-                    alpha: 0.09,
-                  ),
-                  borderRadius:
-                      BorderRadius.circular(9),
+                  color: couleur.withValues(alpha: 0.09),
+                  borderRadius: BorderRadius.circular(9),
                 ),
                 alignment: Alignment.center,
-                child: Icon(
-                  icone,
-                  size: 21,
-                  color: couleur,
-                ),
+                child: Icon(icone, size: 21, color: couleur),
               ),
 
               const Spacer(),
@@ -437,9 +410,7 @@ class DashboardPageState extends State<DashboardPage> {
               Icon(
                 Icons.more_horiz,
                 size: 20,
-                color: Couleurs.muted.withValues(
-                  alpha: 0.7,
-                ),
+                color: Couleurs.muted.withValues(alpha: 0.7),
               ),
             ],
           ),
@@ -459,8 +430,7 @@ class DashboardPageState extends State<DashboardPage> {
           const SizedBox(height: 4),
 
           Row(
-            crossAxisAlignment:
-                CrossAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
                 valeur,
@@ -475,9 +445,7 @@ class DashboardPageState extends State<DashboardPage> {
               const SizedBox(width: 8),
 
               Padding(
-                padding: const EdgeInsets.only(
-                  bottom: 2,
-                ),
+                padding: const EdgeInsets.only(bottom: 2),
                 child: Text(
                   sousTitre,
                   style: const TextStyle(
@@ -499,48 +467,29 @@ class DashboardPageState extends State<DashboardPage> {
   // CONTENU PRINCIPAL
   // ============================================================
 
-  Widget _construireContenuPrincipal(
-    BuildContext context,
-  ) {
+  Widget _construireContenuPrincipal(BuildContext context) {
     return LayoutBuilder(
       builder: (context, contraintes) {
         if (contraintes.maxWidth >= 950) {
           return Row(
-            crossAxisAlignment:
-                CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                flex: 3,
-                child:
-                    _construireFacturesRecentes(
-                  context,
-                ),
-              ),
+              Expanded(flex: 3, child: _construireFacturesRecentes(context)),
 
               const SizedBox(width: 20),
 
-              Expanded(
-                flex: 2,
-                child:
-                    _construireActionsRapides(
-                  context,
-                ),
-              ),
+              Expanded(flex: 2, child: _construireActionsRapides(context)),
             ],
           );
         }
 
         return Column(
           children: [
-            _construireFacturesRecentes(
-              context,
-            ),
+            _construireFacturesRecentes(context),
 
             const SizedBox(height: 20),
 
-            _construireActionsRapides(
-              context,
-            ),
+            _construireActionsRapides(context),
           ],
         );
       },
@@ -551,9 +500,7 @@ class DashboardPageState extends State<DashboardPage> {
   // FACTURES RÉCENTES
   // ============================================================
 
-  Widget _construireFacturesRecentes(
-    BuildContext context,
-  ) {
+  Widget _construireFacturesRecentes(BuildContext context) {
     // ==========================================================
     // PRIORITÉ AUX FACTURES VENANT DU DASHBOARD
     // ==========================================================
@@ -568,60 +515,37 @@ class DashboardPageState extends State<DashboardPage> {
     //
     // ==========================================================
 
-    final factures = _statistiques
-            ?.facturesRecentes
-            .isNotEmpty ==
-        true
-        ? List<Facture>.from(
-            _statistiques!.facturesRecentes,
-          )
-        : List<Facture>.from(
-            widget.facturesRecentes,
-          );
+    final factures = _statistiques?.facturesRecentes.isNotEmpty == true
+        ? List<Facture>.from(_statistiques!.facturesRecentes)
+        : List<Facture>.from(widget.facturesRecentes);
 
-    factures.sort(
-      (a, b) => b.dateCreation.compareTo(
-        a.dateCreation,
-      ),
-    );
+    factures.sort((a, b) => b.dateCreation.compareTo(a.dateCreation));
 
-    final cinqDernieres =
-        factures.take(5).toList();
+    final cinqDernieres = factures.take(5).toList();
 
     return Container(
       decoration: BoxDecoration(
         color: Couleurs.blanc,
-        borderRadius:
-            BorderRadius.circular(10),
-        border: Border.all(
-          color: Couleurs.bordure,
-        ),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Couleurs.bordure),
       ),
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              20,
-              18,
-              20,
-              18,
-            ),
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
             child: Row(
               children: [
                 const Expanded(
                   child: Column(
-                    crossAxisAlignment:
-                        CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         'Factures récentes',
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 15,
-                          fontWeight:
-                              FontWeight.w600,
-                          color:
-                              Couleurs.texte,
+                          fontWeight: FontWeight.w600,
+                          color: Couleurs.texte,
                         ),
                       ),
 
@@ -632,10 +556,8 @@ class DashboardPageState extends State<DashboardPage> {
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 11.5,
-                          fontWeight:
-                              FontWeight.w400,
-                          color:
-                              Couleurs.muted,
+                          fontWeight: FontWeight.w400,
+                          color: Couleurs.muted,
                         ),
                       ),
                     ],
@@ -643,21 +565,16 @@ class DashboardPageState extends State<DashboardPage> {
                 ),
 
                 TextButton(
-                  onPressed: () =>
-                      _ouvrirFactures(
-                    context,
-                  ),
+                  onPressed: () => _ouvrirFactures(context),
                   style: TextButton.styleFrom(
-                    foregroundColor:
-                        Couleurs.primaire,
+                    foregroundColor: Couleurs.primaire,
                   ),
                   child: const Text(
                     'Voir tout',
                     style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 12,
-                      fontWeight:
-                          FontWeight.w500,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
@@ -665,18 +582,12 @@ class DashboardPageState extends State<DashboardPage> {
             ),
           ),
 
-          const Divider(
-            height: 1,
-            color:
-                Couleurs.bordureTableau,
-          ),
+          const Divider(height: 1, color: Couleurs.bordureTableau),
 
           if (cinqDernieres.isEmpty)
             _construireEtatVide()
           else
-            _construireListeFactures(
-              cinqDernieres,
-            ),
+            _construireListeFactures(cinqDernieres),
         ],
       ),
     );
@@ -686,26 +597,14 @@ class DashboardPageState extends State<DashboardPage> {
   // LISTE DES 5 DERNIÈRES FACTURES
   // ============================================================
 
-  Widget _construireListeFactures(
-    List<Facture> factures,
-  ) {
+  Widget _construireListeFactures(List<Facture> factures) {
     return Column(
       children: [
-        for (
-          int index = 0;
-          index < factures.length;
-          index++
-        ) ...[
-          _construireLigneFacture(
-            factures[index],
-          ),
+        for (int index = 0; index < factures.length; index++) ...[
+          _construireLigneFacture(factures[index]),
 
           if (index != factures.length - 1)
-            const Divider(
-              height: 1,
-              color:
-                  Couleurs.bordureTableau,
-            ),
+            const Divider(height: 1, color: Couleurs.bordureTableau),
         ],
       ],
     );
@@ -715,19 +614,13 @@ class DashboardPageState extends State<DashboardPage> {
   // LIGNE FACTURE
   // ============================================================
 
-  Widget _construireLigneFacture(
-    Facture facture,
-  ) {
-    final nomClient =
-        facture.nom.trim().isEmpty
-            ? 'Client'
-            : facture.nom.trim();
+  Widget _construireLigneFacture(Facture facture) {
+    final nomClient = facture.nom.trim().isEmpty
+        ? 'Client'
+        : facture.nom.trim();
 
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 20,
-        vertical: 14,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
       child: Row(
         children: [
           Container(
@@ -735,8 +628,7 @@ class DashboardPageState extends State<DashboardPage> {
             height: 38,
             decoration: BoxDecoration(
               color: Couleurs.fond,
-              borderRadius:
-                  BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(8),
             ),
             alignment: Alignment.center,
             child: const Icon(
@@ -750,40 +642,31 @@ class DashboardPageState extends State<DashboardPage> {
 
           Expanded(
             child: Column(
-              crossAxisAlignment:
-                  CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   nomClient,
                   maxLines: 1,
-                  overflow:
-                      TextOverflow.ellipsis,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 12.5,
-                    fontWeight:
-                        FontWeight.w600,
-                    color:
-                        Couleurs.texte,
+                    fontWeight: FontWeight.w600,
+                    color: Couleurs.texte,
                   ),
                 ),
 
                 const SizedBox(height: 3),
 
                 Text(
-                  _formaterDate(
-                    facture.dateCreation,
-                  ),
+                  _formaterDate(facture.dateCreation),
                   maxLines: 1,
-                  overflow:
-                      TextOverflow.ellipsis,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 10.5,
-                    fontWeight:
-                        FontWeight.w400,
-                    color:
-                        Couleurs.muted,
+                    fontWeight: FontWeight.w400,
+                    color: Couleurs.muted,
                   ),
                 ),
               ],
@@ -812,10 +695,7 @@ class DashboardPageState extends State<DashboardPage> {
 
   Widget _construireEtatVide() {
     return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 20,
-        vertical: 42,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 42),
       child: Column(
         children: [
           Container(
@@ -823,8 +703,7 @@ class DashboardPageState extends State<DashboardPage> {
             height: 52,
             decoration: BoxDecoration(
               color: Couleurs.fond,
-              borderRadius:
-                  BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(12),
             ),
             alignment: Alignment.center,
             child: const Icon(
@@ -867,22 +746,16 @@ class DashboardPageState extends State<DashboardPage> {
   // ACTIONS RAPIDES
   // ============================================================
 
-  Widget _construireActionsRapides(
-    BuildContext context,
-  ) {
+  Widget _construireActionsRapides(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Couleurs.blanc,
-        borderRadius:
-            BorderRadius.circular(10),
-        border: Border.all(
-          color: Couleurs.bordure,
-        ),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Couleurs.bordure),
       ),
       child: Column(
-        crossAxisAlignment:
-            CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
             'Actions rapides',
@@ -909,38 +782,28 @@ class DashboardPageState extends State<DashboardPage> {
           const SizedBox(height: 18),
 
           _construireAction(
-            icone:
-                Icons.point_of_sale_outlined,
+            icone: Icons.point_of_sale_outlined,
             titre: 'Ouvrir la caisse',
             sousTitre: 'Effectuer une vente',
-            onTap: () =>
-                _ouvrirCaisse(context),
+            onTap: () => _ouvrirCaisse(context),
           ),
 
           const SizedBox(height: 10),
 
           _construireAction(
-            icone:
-                Icons.receipt_long_outlined,
-            titre:
-                'Consulter les factures',
-            sousTitre:
-                'Voir les ventes facturées',
-            onTap: () =>
-                _ouvrirFactures(context),
+            icone: Icons.receipt_long_outlined,
+            titre: 'Consulter les factures',
+            sousTitre: 'Voir les ventes facturées',
+            onTap: () => _ouvrirFactures(context),
           ),
 
           const SizedBox(height: 10),
 
           _construireAction(
-            icone:
-                Icons.inventory_2_outlined,
-            titre:
-                'Consulter les produits',
-            sousTitre:
-                'Voir les produits',
-            onTap: () =>
-                _ouvrirProduits(context),
+            icone: Icons.inventory_2_outlined,
+            titre: 'Consulter les produits',
+            sousTitre: 'Voir les produits',
+            onTap: () => _ouvrirProduits(context),
           ),
         ],
       ),
@@ -961,65 +824,41 @@ class DashboardPageState extends State<DashboardPage> {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius:
-            BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(8),
         child: Container(
-          padding:
-              const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 11,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
           decoration: BoxDecoration(
-            border: Border.all(
-              color: Couleurs.bordure,
-            ),
-            borderRadius:
-                BorderRadius.circular(8),
+            border: Border.all(color: Couleurs.bordure),
+            borderRadius: BorderRadius.circular(8),
           ),
           child: Row(
             children: [
               Container(
                 width: 38,
                 height: 38,
-                decoration:
-                    BoxDecoration(
+                decoration: BoxDecoration(
                   color: Couleurs.fond,
-                  borderRadius:
-                      BorderRadius.circular(
-                    8,
-                  ),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 alignment: Alignment.center,
-                child: Icon(
-                  icone,
-                  size: 19,
-                  color:
-                      Couleurs.primaire,
-                ),
+                child: Icon(icone, size: 19, color: Couleurs.primaire),
               ),
 
               const SizedBox(width: 12),
 
               Expanded(
                 child: Column(
-                  crossAxisAlignment:
-                      CrossAxisAlignment
-                          .start,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       titre,
                       maxLines: 1,
-                      overflow:
-                          TextOverflow
-                              .ellipsis,
-                      style:
-                          const TextStyle(
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 12.5,
-                        fontWeight:
-                            FontWeight.w600,
-                        color:
-                            Couleurs.texte,
+                        fontWeight: FontWeight.w600,
+                        color: Couleurs.texte,
                       ),
                     ),
 
@@ -1028,17 +867,12 @@ class DashboardPageState extends State<DashboardPage> {
                     Text(
                       sousTitre,
                       maxLines: 1,
-                      overflow:
-                          TextOverflow
-                              .ellipsis,
-                      style:
-                          const TextStyle(
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
                         fontFamily: 'Inter',
                         fontSize: 10.5,
-                        fontWeight:
-                            FontWeight.w400,
-                        color:
-                            Couleurs.muted,
+                        fontWeight: FontWeight.w400,
+                        color: Couleurs.muted,
                       ),
                     ),
                   ],
@@ -1047,11 +881,7 @@ class DashboardPageState extends State<DashboardPage> {
 
               const SizedBox(width: 8),
 
-              const Icon(
-                Icons.chevron_right,
-                size: 19,
-                color: Couleurs.muted,
-              ),
+              const Icon(Icons.chevron_right, size: 19, color: Couleurs.muted),
             ],
           ),
         ),
@@ -1063,9 +893,7 @@ class DashboardPageState extends State<DashboardPage> {
   // NAVIGATION — CAISSE
   // ============================================================
 
-  void _ouvrirCaisse(
-    BuildContext context,
-  ) {
+  void _ouvrirCaisse(BuildContext context) {
     widget.onMenuSelectionne?.call(1);
   }
 
@@ -1073,9 +901,7 @@ class DashboardPageState extends State<DashboardPage> {
   // NAVIGATION — FACTURES
   // ============================================================
 
-  void _ouvrirFactures(
-    BuildContext context,
-  ) {
+  void _ouvrirFactures(BuildContext context) {
     widget.onMenuSelectionne?.call(2);
   }
 
@@ -1083,9 +909,7 @@ class DashboardPageState extends State<DashboardPage> {
   // NAVIGATION — PRODUITS
   // ============================================================
 
-  void _ouvrirProduits(
-    BuildContext context,
-  ) {
+  void _ouvrirProduits(BuildContext context) {
     widget.onMenuSelectionne?.call(3);
   }
 
@@ -1094,20 +918,15 @@ class DashboardPageState extends State<DashboardPage> {
   // ============================================================
 
   String _formaterDate(DateTime date) {
-    final jour =
-        date.day.toString().padLeft(2, '0');
+    final jour = date.day.toString().padLeft(2, '0');
 
-    final mois =
-        date.month.toString().padLeft(2, '0');
+    final mois = date.month.toString().padLeft(2, '0');
 
-    final annee =
-        date.year.toString();
+    final annee = date.year.toString();
 
-    final heure =
-        date.hour.toString().padLeft(2, '0');
+    final heure = date.hour.toString().padLeft(2, '0');
 
-    final minute =
-        date.minute.toString().padLeft(2, '0');
+    final minute = date.minute.toString().padLeft(2, '0');
 
     return '$jour/$mois/$annee à $heure:$minute';
   }
@@ -1117,20 +936,12 @@ class DashboardPageState extends State<DashboardPage> {
   // ============================================================
 
   String _formaterMontant(num montant) {
-    final valeur =
-        montant.round().toString();
+    final valeur = montant.round().toString();
 
     final buffer = StringBuffer();
 
-    for (
-      int i = 0;
-      i < valeur.length;
-      i++
-    ) {
-      if (
-        i > 0 &&
-        (valeur.length - i) % 3 == 0
-      ) {
+    for (int i = 0; i < valeur.length; i++) {
+      if (i > 0 && (valeur.length - i) % 3 == 0) {
         buffer.write(' ');
       }
 

@@ -1,9 +1,14 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/session.dart';
+import '../models/utilisateur.dart';
+import 'equipe_repository.dart';
 import '../repositories/utilisateur_repository.dart';
 import '../services/api/api_client.dart';
-import '../services/synchronisation/donnees_reference_service.dart';
+import '../services/journal_erreurs.dart';
+import '../services/rapport_erreurs_service.dart';
+
+void _debugLog(String message) {}
 
 class AuthentificationRepository {
   final ApiClient _apiClient;
@@ -11,9 +16,8 @@ class AuthentificationRepository {
   final UtilisateurRepository _utilisateurRepository =
       const UtilisateurRepository();
 
-  AuthentificationRepository({
-    ApiClient? apiClient,
-  }) : _apiClient = apiClient ?? ApiClient();
+  AuthentificationRepository({ApiClient? apiClient})
+    : _apiClient = apiClient ?? ApiClient();
 
   // ============================================================
   // CONNEXION
@@ -23,59 +27,55 @@ class AuthentificationRepository {
     required String email,
     required String motDePasse,
   }) async {
-    print('');
-    print('============================================================');
-    print('DÉBUT CONNEXION FLUTTER');
-    print('============================================================');
-    print('Email : ${email.trim()}');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('DÉBUT CONNEXION FLUTTER');
+    _debugLog('============================================================');
+    _debugLog('Email : ${email.trim()}');
+    _debugLog('============================================================');
 
     // ----------------------------------------------------------
     // 1. APPEL API DJANGO
     // ----------------------------------------------------------
 
-    print('');
-    print('------------- APPEL API DJANGO -------------');
-    print('POST /login/');
-    print('---------------------------------------------');
+    _debugLog('');
+    _debugLog('------------- APPEL API DJANGO -------------');
+    _debugLog('POST /login/');
+    _debugLog('---------------------------------------------');
 
     final reponse = await _apiClient.post(
       '/login/',
-      donnees: {
-        'email': email.trim(),
-        'password': motDePasse,
-      },
+      donnees: {'email': email.trim(), 'password': motDePasse},
     );
 
     // ----------------------------------------------------------
     // 2. RÉPONSE DU SERVEUR
     // ----------------------------------------------------------
 
-    print('');
-    print('================ LOGIN FLUTTER ================');
-    print('Réponse complète : $reponse');
-    print('success : ${reponse['success']}');
-    print('token  : ${reponse['token']}');
-    print('user   : ${reponse['user']}');
-    print('================================================');
+    _debugLog('');
+    _debugLog('================ LOGIN FLUTTER ================');
+    _debugLog('Réponse complète : $reponse');
+    _debugLog('success : ${reponse['success']}');
+    _debugLog('token  : ${reponse['token']}');
+    _debugLog('user   : ${reponse['user']}');
+    _debugLog('================================================');
 
     // ----------------------------------------------------------
     // 3. VÉRIFICATION SUCCESS
     // ----------------------------------------------------------
 
     if (reponse['success'] != true) {
-      print('');
-      print('ERREUR : LE SERVEUR A INDIQUÉ QUE LA CONNEXION A ÉCHOUÉ.');
-      print('Message : ${reponse['message']}');
+      _debugLog('');
+      _debugLog('ERREUR : LE SERVEUR A INDIQUÉ QUE LA CONNEXION A ÉCHOUÉ.');
+      _debugLog('Message : ${reponse['message']}');
 
       throw AuthentificationException(
-        reponse['message']?.toString() ??
-            'La connexion a échoué.',
+        reponse['message']?.toString() ?? 'La connexion a échoué.',
       );
     }
 
-    print('');
-    print('OK : CONNEXION DJANGO RÉUSSIE.');
+    _debugLog('');
+    _debugLog('OK : CONNEXION DJANGO RÉUSSIE.');
 
     // ----------------------------------------------------------
     // 4. RÉCUPÉRATION DU TOKEN
@@ -83,16 +83,16 @@ class AuthentificationRepository {
 
     final token = reponse['token']?.toString();
 
-    print('');
-    print('------------- TOKEN -------------');
-    print(
+    _debugLog('');
+    _debugLog('------------- TOKEN -------------');
+    _debugLog(
       'Token présent : '
       '${token != null && token.isNotEmpty}',
     );
-    print('---------------------------------');
+    _debugLog('---------------------------------');
 
     if (token == null || token.isEmpty) {
-      print('ERREUR : TOKEN ABSENT.');
+      _debugLog('ERREUR : TOKEN ABSENT.');
 
       throw const AuthentificationException(
         'Le serveur n’a pas retourné de token.',
@@ -103,14 +103,14 @@ class AuthentificationRepository {
     // 5. VÉRIFICATION DES DONNÉES UTILISATEUR
     // ----------------------------------------------------------
 
-    print('');
-    print('------------- UTILISATEUR DJANGO -------------');
-    print('Type user : ${reponse['user'].runtimeType}');
-    print('User : ${reponse['user']}');
-    print('-----------------------------------------------');
+    _debugLog('');
+    _debugLog('------------- UTILISATEUR DJANGO -------------');
+    _debugLog('Type user : ${reponse['user'].runtimeType}');
+    _debugLog('User : ${reponse['user']}');
+    _debugLog('-----------------------------------------------');
 
     if (reponse['user'] is! Map) {
-      print(
+      _debugLog(
         'ERREUR : LES INFORMATIONS UTILISATEUR '
         'SONT ABSENTES.',
       );
@@ -120,9 +120,7 @@ class AuthentificationRepository {
       );
     }
 
-    final user = Map<String, dynamic>.from(
-      reponse['user'] as Map,
-    );
+    final user = Map<String, dynamic>.from(reponse['user'] as Map);
 
     // ----------------------------------------------------------
     // 6. ID DJANGO
@@ -130,13 +128,13 @@ class AuthentificationRepository {
 
     final userId = _obtenirUserId(user);
 
-    print('');
-    print('------------- ID DJANGO -------------');
-    print('userId : $userId');
-    print('-------------------------------------');
+    _debugLog('');
+    _debugLog('------------- ID DJANGO -------------');
+    _debugLog('userId : $userId');
+    _debugLog('-------------------------------------');
 
     if (userId == null || userId <= 0) {
-      print('ERREUR : ID DJANGO INVALIDE.');
+      _debugLog('ERREUR : ID DJANGO INVALIDE.');
 
       throw const AuthentificationException(
         'L’identifiant du compte utilisateur est absent '
@@ -149,54 +147,48 @@ class AuthentificationRepository {
     // ----------------------------------------------------------
 
     final boutique = user['boutique'] is Map
-        ? Map<String, dynamic>.from(
-            user['boutique'] as Map,
-          )
+        ? Map<String, dynamic>.from(user['boutique'] as Map)
         : <String, dynamic>{};
 
-    final boutiqueId = _toNullableInt(
-      boutique['id'],
-    );
+    final boutiqueId = _toNullableInt(boutique['id']);
 
-    print('');
-    print('------------- BOUTIQUE -------------');
-    print('Boutique : $boutique');
-    print('Boutique ID : $boutiqueId');
-    print('------------------------------------');
+    _debugLog('');
+    _debugLog('------------- BOUTIQUE -------------');
+    _debugLog('Boutique : $boutique');
+    _debugLog('Boutique ID : $boutiqueId');
+    _debugLog('------------------------------------');
 
     // ----------------------------------------------------------
     // 8. DONNÉES UTILISATEUR
     // ----------------------------------------------------------
 
-    print('');
-    print('============= AVANT SYNCHRONISATION =============');
-    print('userId      : $userId');
-    print('boutique    : $boutique');
-    print('boutiqueId  : $boutiqueId');
-    print('numero      : ${user['numero']}');
-    print('username    : ${user['username']}');
-    print('email       : ${user['email']}');
+    _debugLog('');
+    _debugLog('============= AVANT SYNCHRONISATION =============');
+    _debugLog('userId      : $userId');
+    _debugLog('boutique    : $boutique');
+    _debugLog('boutiqueId  : $boutiqueId');
+    _debugLog('numero      : ${user['numero']}');
+    _debugLog('username    : ${user['username']}');
+    _debugLog('email       : ${user['email']}');
 
     // Django utilise first_name / last_name.
-    print('first_name  : ${user['first_name']}');
-    print('last_name   : ${user['last_name']}');
+    _debugLog('first_name  : ${user['first_name']}');
+    _debugLog('last_name   : ${user['last_name']}');
 
-    print('telephone   : ${user['telephone']}');
-    print('adresse     : ${user['adresse']}');
-    print('statut      : ${user['statut']}');
-    print('post        : ${user['post']}');
-    print('points      : ${user['points']}');
-    print('==================================================');
+    _debugLog('telephone   : ${user['telephone']}');
+    _debugLog('adresse     : ${user['adresse']}');
+    _debugLog('statut      : ${user['statut']}');
+    _debugLog('post        : ${user['post']}');
+    _debugLog('points      : ${user['points']}');
+    _debugLog('==================================================');
 
     // ----------------------------------------------------------
     // 9. VÉRIFICATION BOUTIQUE
     // ----------------------------------------------------------
 
     if (boutiqueId == null || boutiqueId <= 0) {
-      print('');
-      print(
-        'ERREUR : L’UTILISATEUR DJANGO N’A PAS DE BOUTIQUE VALIDE.',
-      );
+      _debugLog('');
+      _debugLog('ERREUR : L’UTILISATEUR DJANGO N’A PAS DE BOUTIQUE VALIDE.');
 
       throw const AuthentificationException(
         'La boutique associée à cet utilisateur est absente '
@@ -205,186 +197,81 @@ class AuthentificationRepository {
     }
 
     // ----------------------------------------------------------
-    // 10. SYNCHRONISATION INITIALE DES RÉFÉRENTIELS
-    // ----------------------------------------------------------
-    //
-    // IMPORTANT :
-    //
-    // Nous faisons cette synchronisation AVANT d'insérer
-    // l'utilisateur dans SQLite.
-    //
-    // Pourquoi ?
-    //
-    // utilisateur.boutique_id possède une clé étrangère :
-    //
-    // utilisateur.boutique_id
-    //             ↓
-    //       equipe.id
-    //
-    // Django nous renvoie par exemple :
-    //
-    // boutique.id = 2
-    //
-    // Mais si equipe.id = 2 n'existe pas encore localement,
-    // SQLite refuse :
-    //
-    // FOREIGN KEY constraint failed
-    //
-    // Nous synchronisons donc d'abord :
-    //
-    // points de vente
-    //       ↓
-    // équipes
-    //       ↓
-    // produits
-    //       ↓
-    // sous-produits
-    //       ↓
-    // stocks
-    //
-    // Le token fraîchement obtenu est transmis directement
-    // au service car il n'est pas encore forcément présent
-    // dans SharedPreferences.
-    //
-    // ----------------------------------------------------------
-
-    print('');
-    print('############################################################');
-    print('SYNCHRONISATION INITIALE DES RÉFÉRENTIELS');
-    print('############################################################');
-
-    print('');
-    print('Token transmis directement au service :');
-    print(
-      token.isNotEmpty,
+    // Les référentiels seront importés en arrière-plan après ouverture.
+    // Le lien local vers l'équipe est conservé seulement si elle est déjà
+    // présente; le contexte complet de la boutique reste dans la session.
+    final equipeLocale = await const EquipeRepository().obtenirParId(
+      boutiqueId,
     );
-
-    final donneesReferenceService =
-        DonneesReferenceService();
-
-    try {
-      await donneesReferenceService.synchroniser(
-        token: token,
-      );
-
-      print('');
-      print(
-        'OK : SYNCHRONISATION INITIALE DES RÉFÉRENTIELS '
-        'TERMINÉE.',
-      );
-
-      print('');
-      print(
-        '------------- VÉRIFICATION DONNÉES LOCALES -------------',
-      );
-
-      await donneesReferenceService.afficherDonneesLocales();
-
-      print('');
-      print(
-        'OK : LES RÉFÉRENTIELS SONT DISPONIBLES LOCALEMENT.',
-      );
-    } catch (e, stackTrace) {
-      print('');
-      print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
-      print('ERREUR SYNCHRONISATION INITIALE');
-      print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
-
-      print('Erreur : $e');
-
-      print('');
-      print('StackTrace :');
-      print(stackTrace);
-
-      print('');
-      print(
-        'L’utilisateur ne sera PAS enregistré dans SQLite '
-        'car les référentiels n’ont pas pu être synchronisés.',
-      );
-
-      print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!');
-
-      donneesReferenceService.fermer();
-
-      throw AuthentificationException(
-        'La connexion a réussi, mais la synchronisation '
-        'initiale des données a échoué.\n\n'
-        '$e',
-      );
-    }
-
-    donneesReferenceService.fermer();
-
-    print('');
-    print('############################################################');
-    print('FIN SYNCHRONISATION INITIALE DES RÉFÉRENTIELS');
-    print('############################################################');
-
-    // ----------------------------------------------------------
+    final boutiqueIdLocal = equipeLocale == null ? null : boutiqueId;
     // 11. ENREGISTREMENT LOCAL SQLITE
     // ----------------------------------------------------------
 
-    print('');
-    print('============================================================');
-    print('DÉBUT ENREGISTREMENT UTILISATEUR SQLITE');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('DÉBUT ENREGISTREMENT UTILISATEUR SQLITE');
+    _debugLog('============================================================');
 
-    print('');
-    print('Vérification des données avant insertion :');
-    print('userId     : $userId');
-    print('boutiqueId : $boutiqueId');
-    print('numero     : ${user['numero']}');
+    _debugLog('');
+    _debugLog('Vérification des données avant insertion :');
+    _debugLog('userId     : $userId');
+    _debugLog('boutiqueId : $boutiqueId');
+    _debugLog('numero     : ${user['numero']}');
 
-    final utilisateurLocal =
-        await _utilisateurRepository.enregistrerCompteDjango(
-      userId: userId,
+    late final Utilisateur utilisateurLocal;
+    try {
+      utilisateurLocal = await _utilisateurRepository.enregistrerCompteDjango(
+        userId: userId,
 
-      boutiqueId: boutiqueId,
+        boutiqueId: boutiqueIdLocal,
 
-      telephone:
-          user['telephone']?.toString() ??
-              '',
+        telephone: user['telephone']?.toString() ?? '',
 
-      adresse:
-          user['adresse']?.toString() ??
-              '',
+        adresse: user['adresse']?.toString() ?? '',
 
-      statut:
-          user['statut']?.toString() ??
-              '',
+        statut: user['statut']?.toString() ?? '',
 
-      post:
-          user['post']?.toString() ??
-              '',
+        post: user['post']?.toString() ?? '',
 
-      numero:
-          user['numero']?.toString(),
-    );
+        numero: user['numero']?.toString(),
+      );
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'stockage_local',
+        service: 'authentification',
+        erreur: e,
+        stackTrace: st,
+      );
+      throw const AuthentificationException(
+        'Identifiants acceptés, mais l’enregistrement local a échoué. '
+        'Aucune session n’a été enregistrée. Vérifiez l’accès au stockage local.',
+      );
+    }
 
     // ----------------------------------------------------------
     // 12. SQLITE OK
     // ----------------------------------------------------------
 
-    print('');
-    print('============= SQLITE OK =============');
-    print('ID LOCAL       : ${utilisateurLocal.id}');
-    print('USER ID DJANGO : ${utilisateurLocal.userId}');
-    print('NUMERO         : ${utilisateurLocal.numero}');
-    print('BOUTIQUE ID    : ${utilisateurLocal.boutiqueId}');
-    print('TELEPHONE      : ${utilisateurLocal.telephone}');
-    print('ADRESSE        : ${utilisateurLocal.adresse}');
-    print('STATUT         : ${utilisateurLocal.statut}');
-    print('POST           : ${utilisateurLocal.post}');
-    print('======================================');
+    _debugLog('');
+    _debugLog('============= SQLITE OK =============');
+    _debugLog('ID LOCAL       : ${utilisateurLocal.id}');
+    _debugLog('USER ID DJANGO : ${utilisateurLocal.userId}');
+    _debugLog('NUMERO         : ${utilisateurLocal.numero}');
+    _debugLog('BOUTIQUE ID    : ${utilisateurLocal.boutiqueId}');
+    _debugLog('TELEPHONE      : ${utilisateurLocal.telephone}');
+    _debugLog('ADRESSE        : ${utilisateurLocal.adresse}');
+    _debugLog('STATUT         : ${utilisateurLocal.statut}');
+    _debugLog('POST           : ${utilisateurLocal.post}');
+    _debugLog('======================================');
 
     // ----------------------------------------------------------
     // 13. CRÉATION DE LA SESSION
     // ----------------------------------------------------------
 
-    print('');
-    print('============================================================');
-    print('CRÉATION DE LA SESSION');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('CRÉATION DE LA SESSION');
+    _debugLog('============================================================');
 
     final session = Session.fromLoginResponse(
       token,
@@ -392,41 +279,54 @@ class AuthentificationRepository {
       utilisateurIdLocal: utilisateurLocal.id,
     );
 
-    print('');
-    print('============= SESSION CRÉÉE =============');
-    print('User ID Django : ${session.userId}');
-    print('ID local       : ${session.utilisateurId}');
-    print('Email          : ${session.email}');
-    print('Username       : ${session.username}');
-    print('Numero         : ${session.numero}');
-    print('Prenom         : ${session.prenom}');
-    print('Nom            : ${session.nom}');
-    print('Boutique ID    : ${session.boutiqueId}');
-    print('Point vente ID : ${session.pointVenteId}');
-    print('Token présent  : ${session.token.isNotEmpty}');
-    print('==========================================');
+    _debugLog('');
+    _debugLog('============= SESSION CRÉÉE =============');
+    _debugLog('User ID Django : ${session.userId}');
+    _debugLog('ID local       : ${session.utilisateurId}');
+    _debugLog('Email          : ${session.email}');
+    _debugLog('Username       : ${session.username}');
+    _debugLog('Numero         : ${session.numero}');
+    _debugLog('Prenom         : ${session.prenom}');
+    _debugLog('Nom            : ${session.nom}');
+    _debugLog('Boutique ID    : ${session.boutiqueId}');
+    _debugLog('Point vente ID : ${session.pointVenteId}');
+    _debugLog('Token présent  : ${session.token.isNotEmpty}');
+    _debugLog('==========================================');
 
     // ----------------------------------------------------------
     // 14. SAUVEGARDE DE LA SESSION
     // ----------------------------------------------------------
 
-    print('');
-    print('------------- SAUVEGARDE SESSION -------------');
+    _debugLog('');
+    _debugLog('------------- SAUVEGARDE SESSION -------------');
 
-    await session.sauvegarder();
+    try {
+      await session.sauvegarder();
+      await RapportErreursService.transmettre();
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'stockage_local',
+        service: 'session',
+        erreur: e,
+        stackTrace: st,
+      );
+      throw const AuthentificationException(
+        'Identifiants acceptés, mais la session locale n’a pas pu être enregistrée.',
+      );
+    }
 
-    print('SESSION SAUVEGARDÉE AVEC SUCCÈS.');
-    print('----------------------------------------------');
+    _debugLog('SESSION SAUVEGARDÉE AVEC SUCCÈS.');
+    _debugLog('----------------------------------------------');
 
     // ----------------------------------------------------------
     // 15. FIN CONNEXION
     // ----------------------------------------------------------
 
-    print('');
-    print('============================================================');
-    print('CONNEXION FLUTTER TERMINÉE AVEC SUCCÈS');
-    print('============================================================');
-    print('');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('CONNEXION FLUTTER TERMINÉE AVEC SUCCÈS');
+    _debugLog('============================================================');
+    _debugLog('');
 
     return session;
   }
@@ -436,31 +336,31 @@ class AuthentificationRepository {
   // ============================================================
 
   Future<Session?> obtenirSession() async {
-    print('');
-    print('------------- VÉRIFICATION SESSION -------------');
+    _debugLog('');
+    _debugLog('------------- VÉRIFICATION SESSION -------------');
 
     final session = await Session.fromPreferences();
 
     if (session == null) {
-      print('Aucune session locale trouvée.');
+      _debugLog('Aucune session locale trouvée.');
     } else {
-      print('Session locale trouvée.');
-      print('User ID Django : ${session.userId}');
-      print('ID local       : ${session.utilisateurId}');
-      print('Email          : ${session.email}');
-      print('Username       : ${session.username}');
-      print('Numero         : ${session.numero}');
-      print('Prenom         : ${session.prenom}');
-      print('Nom            : ${session.nom}');
-      print('Boutique ID    : ${session.boutiqueId}');
-      print('Point vente ID : ${session.pointVenteId}');
-      print(
+      _debugLog('Session locale trouvée.');
+      _debugLog('User ID Django : ${session.userId}');
+      _debugLog('ID local       : ${session.utilisateurId}');
+      _debugLog('Email          : ${session.email}');
+      _debugLog('Username       : ${session.username}');
+      _debugLog('Numero         : ${session.numero}');
+      _debugLog('Prenom         : ${session.prenom}');
+      _debugLog('Nom            : ${session.nom}');
+      _debugLog('Boutique ID    : ${session.boutiqueId}');
+      _debugLog('Point vente ID : ${session.pointVenteId}');
+      _debugLog(
         'Token présent  : '
         '${session.token.isNotEmpty}',
       );
     }
 
-    print('------------------------------------------------');
+    _debugLog('------------------------------------------------');
 
     return session;
   }
@@ -504,8 +404,7 @@ class AuthentificationRepository {
   Future<bool> estConnecte() async {
     final session = await obtenirSession();
 
-    return session != null &&
-        session.token.isNotEmpty;
+    return session != null && session.token.isNotEmpty;
   }
 
   // ============================================================
@@ -513,97 +412,56 @@ class AuthentificationRepository {
   // ============================================================
 
   Future<void> deconnecter() async {
-    print('');
-    print('============================================================');
-    print('DÉCONNEXION');
-    print('============================================================');
+    _debugLog('');
+    _debugLog('============================================================');
+    _debugLog('DÉCONNEXION');
+    _debugLog('============================================================');
 
-    final preferences =
-        await SharedPreferences.getInstance();
+    final preferences = await SharedPreferences.getInstance();
 
-    await preferences.remove(
-      'auth_token',
-    );
+    await preferences.remove('auth_token');
 
-    await preferences.remove(
-      'auth_user_id',
-    );
+    await preferences.remove('auth_user_id');
 
-    await preferences.remove(
-      'auth_django_user_id',
-    );
+    await preferences.remove('auth_django_user_id');
 
-    await preferences.remove(
-      'auth_utilisateur_id',
-    );
+    await preferences.remove('auth_utilisateur_id');
 
-    await preferences.remove(
-      'auth_numero',
-    );
+    await preferences.remove('auth_numero');
 
-    await preferences.remove(
-      'auth_username',
-    );
+    await preferences.remove('auth_username');
 
-    await preferences.remove(
-      'auth_email',
-    );
+    await preferences.remove('auth_email');
 
-    await preferences.remove(
-      'auth_first_name',
-    );
+    await preferences.remove('auth_first_name');
 
-    await preferences.remove(
-      'auth_last_name',
-    );
+    await preferences.remove('auth_last_name');
 
-    await preferences.remove(
-      'auth_telephone',
-    );
+    await preferences.remove('auth_telephone');
 
-    await preferences.remove(
-      'auth_adresse',
-    );
+    await preferences.remove('auth_adresse');
 
-    await preferences.remove(
-      'auth_statut',
-    );
+    await preferences.remove('auth_statut');
 
-    await preferences.remove(
-      'auth_post',
-    );
+    await preferences.remove('auth_post');
 
-    await preferences.remove(
-      'auth_points',
-    );
+    await preferences.remove('auth_points');
 
-    await preferences.remove(
-      'auth_boutique_id',
-    );
+    await preferences.remove('auth_boutique_id');
 
-    await preferences.remove(
-      'auth_boutique_nom',
-    );
+    await preferences.remove('auth_boutique_nom');
 
-    await preferences.remove(
-      'auth_boutique_identifiant',
-    );
+    await preferences.remove('auth_boutique_identifiant');
 
-    await preferences.remove(
-      'auth_point_vente_id',
-    );
+    await preferences.remove('auth_point_vente_id');
 
-    await preferences.remove(
-      'auth_ville',
-    );
+    await preferences.remove('auth_ville');
 
-    await preferences.remove(
-      'auth_quartier',
-    );
+    await preferences.remove('auth_quartier');
 
-    print('Session locale supprimée.');
-    print('============================================================');
-    print('');
+    _debugLog('Session locale supprimée.');
+    _debugLog('============================================================');
+    _debugLog('');
   }
 
   // ============================================================
@@ -618,25 +476,19 @@ class AuthentificationRepository {
   // UTILITAIRES
   // ============================================================
 
-  static int? _obtenirUserId(
-    Map<String, dynamic> user,
-  ) {
+  static int? _obtenirUserId(Map<String, dynamic> user) {
     final valeur = user['id'];
 
     if (valeur is int) {
       return valeur;
     }
 
-    final resultat = int.tryParse(
-      valeur?.toString() ?? '',
-    );
+    final resultat = int.tryParse(valeur?.toString() ?? '');
 
     return resultat;
   }
 
-  static int? _toNullableInt(
-    dynamic valeur,
-  ) {
+  static int? _toNullableInt(dynamic valeur) {
     if (valeur == null) {
       return null;
     }
@@ -645,9 +497,7 @@ class AuthentificationRepository {
       return valeur;
     }
 
-    return int.tryParse(
-      valeur.toString(),
-    );
+    return int.tryParse(valeur.toString());
   }
 }
 
@@ -655,13 +505,10 @@ class AuthentificationRepository {
 // EXCEPTION AUTHENTIFICATION
 // ============================================================
 
-class AuthentificationException
-    implements Exception {
+class AuthentificationException implements Exception {
   final String message;
 
-  const AuthentificationException(
-    this.message,
-  );
+  const AuthentificationException(this.message);
 
   @override
   String toString() {

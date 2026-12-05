@@ -1,6 +1,7 @@
 import '../api/api_client.dart';
 import 'commande_sync_service.dart';
 import '../../repositories/commande_repository.dart';
+import '../journal_erreurs.dart';
 
 class SynchronisationGlobaleService {
   final ApiClient _apiClient;
@@ -11,9 +12,8 @@ class SynchronisationGlobaleService {
   SynchronisationGlobaleService({
     ApiClient? apiClient,
     CommandeRepository? commandeRepository,
-  })  : _apiClient = apiClient ?? ApiClient(),
-        _commandeRepository =
-            commandeRepository ?? const CommandeRepository() {
+  }) : _apiClient = apiClient ?? ApiClient(),
+       _commandeRepository = commandeRepository ?? const CommandeRepository() {
     // IMPORTANT :
     // On réutilise exactement le même ApiClient et le même
     // CommandeRepository que ceux du service global.
@@ -64,8 +64,8 @@ class SynchronisationGlobaleService {
   // ============================================================
 
   Future<SynchronisationGlobaleResultat> synchroniser() async {
-    final commandes =
-        await _commandeRepository.obtenirEnAttenteSynchronisation();
+    final commandes = await _commandeRepository
+        .obtenirEnAttenteSynchronisation();
 
     // ------------------------------------------------------------
     // Aucune commande en attente
@@ -101,10 +101,8 @@ class SynchronisationGlobaleService {
 
     for (final commande in commandes) {
       try {
-        final commandeSynchronisee =
-            await _commandeSyncService.synchroniserCommande(
-          commande,
-        );
+        final commandeSynchronisee = await _commandeSyncService
+            .synchroniserCommande(commande);
 
         commandesSynchronisees++;
 
@@ -129,6 +127,12 @@ class SynchronisationGlobaleService {
           'id_local': commande.idLocal,
           'message': e.toString(),
         });
+        await JournalErreurs.enregistrer(
+          type: 'envoi_commande_serveur',
+          service: 'synchronisation globale / bouton commandes',
+          erreur: e,
+          contexte: {'commande_locale': commande.idLocal},
+        );
       }
     }
 
@@ -207,120 +211,69 @@ class SynchronisationGlobaleResultat {
   // CONSTRUIRE DEPUIS LA RÉPONSE API
   // ============================================================
 
-  factory SynchronisationGlobaleResultat.fromMap(
-    Map<String, dynamic> donnees,
-  ) {
-    final commandes =
-        donnees['commandes'] is Map
-            ? Map<String, dynamic>.from(
-                donnees['commandes'] as Map,
-              )
-            : <String, dynamic>{};
+  factory SynchronisationGlobaleResultat.fromMap(Map<String, dynamic> donnees) {
+    final commandes = donnees['commandes'] is Map
+        ? Map<String, dynamic>.from(donnees['commandes'] as Map)
+        : <String, dynamic>{};
 
-    final donneesServeur =
-        donnees['donnees'] is Map
-            ? Map<String, dynamic>.from(
-                donnees['donnees'] as Map,
-              )
-            : <String, dynamic>{};
+    final donneesServeur = donnees['donnees'] is Map
+        ? Map<String, dynamic>.from(donnees['donnees'] as Map)
+        : <String, dynamic>{};
 
     return SynchronisationGlobaleResultat(
       success: donnees['success'] == true,
 
-      totalCommandes:
-          _convertirEnInt(
-                commandes['total'],
-              ) ??
-              0,
+      totalCommandes: _convertirEnInt(commandes['total']) ?? 0,
 
-      commandesSynchronisees:
-          _convertirEnInt(
-                commandes['synchronisees'],
-              ) ??
-              0,
+      commandesSynchronisees: _convertirEnInt(commandes['synchronisees']) ?? 0,
 
       commandesDejaSynchronisees:
-          _convertirEnInt(
-                commandes['deja_synchronisees'],
-              ) ??
-              0,
+          _convertirEnInt(commandes['deja_synchronisees']) ?? 0,
 
-      erreursCommandes:
-          commandes['erreurs'] is List
-              ? List<dynamic>.from(
-                  commandes['erreurs'] as List,
-                )
-              : const [],
+      erreursCommandes: commandes['erreurs'] is List
+          ? List<dynamic>.from(commandes['erreurs'] as List)
+          : const [],
 
-      resultatsCommandes:
-          commandes['resultats'] is List
-              ? List<dynamic>.from(
-                  commandes['resultats'] as List,
-                )
-              : const [],
+      resultatsCommandes: commandes['resultats'] is List
+          ? List<dynamic>.from(commandes['resultats'] as List)
+          : const [],
 
-      pointsDeVente:
-          donneesServeur['points_de_vente'] is List
-              ? List<dynamic>.from(
-                  donneesServeur['points_de_vente'] as List,
-                )
-              : const [],
+      pointsDeVente: donneesServeur['points_de_vente'] is List
+          ? List<dynamic>.from(donneesServeur['points_de_vente'] as List)
+          : const [],
 
-      equipes:
-          donneesServeur['equipes'] is List
-              ? List<dynamic>.from(
-                  donneesServeur['equipes'] as List,
-                )
-              : const [],
+      equipes: donneesServeur['equipes'] is List
+          ? List<dynamic>.from(donneesServeur['equipes'] as List)
+          : const [],
 
-      produits:
-          donneesServeur['produits'] is List
-              ? List<dynamic>.from(
-                  donneesServeur['produits'] as List,
-                )
-              : const [],
+      produits: donneesServeur['produits'] is List
+          ? List<dynamic>.from(donneesServeur['produits'] as List)
+          : const [],
 
-      sousProduits:
-          donneesServeur['sous_produits'] is List
-              ? List<dynamic>.from(
-                  donneesServeur['sous_produits'] as List,
-                )
-              : const [],
+      sousProduits: donneesServeur['sous_produits'] is List
+          ? List<dynamic>.from(donneesServeur['sous_produits'] as List)
+          : const [],
 
-      stocks:
-          donneesServeur['stocks'] is List
-              ? List<dynamic>.from(
-                  donneesServeur['stocks'] as List,
-                )
-              : const [],
+      stocks: donneesServeur['stocks'] is List
+          ? List<dynamic>.from(donneesServeur['stocks'] as List)
+          : const [],
 
-      factures:
-          donneesServeur['factures'] is List
-              ? List<dynamic>.from(
-                  donneesServeur['factures'] as List,
-                )
-              : const [],
+      factures: donneesServeur['factures'] is List
+          ? List<dynamic>.from(donneesServeur['factures'] as List)
+          : const [],
 
-      dashboard:
-          donneesServeur['dashboard'] is Map
-              ? Map<String, dynamic>.from(
-                  donneesServeur['dashboard'] as Map,
-                )
-              : const {},
+      dashboard: donneesServeur['dashboard'] is Map
+          ? Map<String, dynamic>.from(donneesServeur['dashboard'] as Map)
+          : const {},
     );
   }
 
-  int get nombreErreurs =>
-      erreursCommandes.length;
+  int get nombreErreurs => erreursCommandes.length;
 
   bool get toutesLesCommandesSontSynchronisees =>
-      totalCommandes ==
-      commandesSynchronisees +
-          commandesDejaSynchronisees;
+      totalCommandes == commandesSynchronisees + commandesDejaSynchronisees;
 
-  static int? _convertirEnInt(
-    dynamic valeur,
-  ) {
+  static int? _convertirEnInt(dynamic valeur) {
     if (valeur == null) {
       return null;
     }
@@ -333,9 +286,7 @@ class SynchronisationGlobaleResultat {
       return valeur.toInt();
     }
 
-    return int.tryParse(
-      valeur.toString(),
-    );
+    return int.tryParse(valeur.toString());
   }
 }
 
@@ -343,13 +294,10 @@ class SynchronisationGlobaleResultat {
 // EXCEPTION
 // ============================================================================
 
-class SynchronisationGlobaleException
-    implements Exception {
+class SynchronisationGlobaleException implements Exception {
   final String message;
 
-  const SynchronisationGlobaleException(
-    this.message,
-  );
+  const SynchronisationGlobaleException(this.message);
 
   @override
   String toString() => message;

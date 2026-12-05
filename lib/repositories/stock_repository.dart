@@ -15,14 +15,9 @@ class StockRepository {
   Future<List<Stock>> obtenirTous() async {
     final db = await _db;
 
-    final resultats = await db.query(
-      DatabaseTables.stock,
-      orderBy: 'id ASC',
-    );
+    final resultats = await db.query(DatabaseTables.stock, orderBy: 'id ASC');
 
-    return resultats
-        .map((map) => Stock.fromMap(map))
-        .toList();
+    return resultats.map((map) => Stock.fromMap(map)).toList();
   }
 
   /// Récupère un stock grâce à son identifiant.
@@ -56,10 +51,7 @@ class StockRepository {
         point_de_vente_id = ?
         AND sous_produit_id = ?
       ''',
-      whereArgs: [
-        pointDeVenteId,
-        sousProduitId,
-      ],
+      whereArgs: [pointDeVenteId, sousProduitId],
       limit: 1,
     );
 
@@ -86,35 +78,36 @@ class StockRepository {
   /// Enregistre un stock.
   Future<void> enregistrer(Stock stock) async {
     final db = await _db;
-
-    await db.insert(
-      DatabaseTables.stock,
-      stock.toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      final updated = await txn.update(
+        DatabaseTables.stock,
+        stock.toMap(),
+        where: 'id = ?',
+        whereArgs: [stock.id],
+      );
+      if (updated == 0) await txn.insert(DatabaseTables.stock, stock.toMap());
+    });
   }
 
   /// Enregistre plusieurs stocks.
-  Future<void> enregistrerPlusieurs(
-    List<Stock> stocks,
-  ) async {
+  Future<void> enregistrerPlusieurs(List<Stock> stocks) async {
     if (stocks.isEmpty) {
       return;
     }
 
     final db = await _db;
 
-    final batch = db.batch();
-
-    for (final stock in stocks) {
-      batch.insert(
-        DatabaseTables.stock,
-        stock.toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
-    }
-
-    await batch.commit(noResult: true);
+    await db.transaction((txn) async {
+      for (final stock in stocks) {
+        final updated = await txn.update(
+          DatabaseTables.stock,
+          stock.toMap(),
+          where: 'id = ?',
+          whereArgs: [stock.id],
+        );
+        if (updated == 0) await txn.insert(DatabaseTables.stock, stock.toMap());
+      }
+    });
   }
 
   /// Met à jour un stock existant.
@@ -130,30 +123,20 @@ class StockRepository {
   }
 
   /// Modifie uniquement la quantité d'un stock.
-  Future<int> modifierQuantite({
-    required int id,
-    required int quantite,
-  }) async {
+  Future<int> modifierQuantite({required int id, required int quantite}) async {
     final db = await _db;
 
     return db.update(
       DatabaseTables.stock,
-      {
-        'quantite': quantite,
-      },
+      {'quantite': quantite},
       where: 'id = ?',
       whereArgs: [id],
     );
   }
 
   /// Met directement le stock à zéro.
-  Future<int> mettreAZero({
-    required int id,
-  }) async {
-    return modifierQuantite(
-      id: id,
-      quantite: 0,
-    );
+  Future<int> mettreAZero({required int id}) async {
+    return modifierQuantite(id: id, quantite: 0);
   }
 
   /// Met à zéro le stock d'un sous-produit
@@ -166,17 +149,12 @@ class StockRepository {
 
     return db.update(
       DatabaseTables.stock,
-      {
-        'quantite': 0,
-      },
+      {'quantite': 0},
       where: '''
         point_de_vente_id = ?
         AND sous_produit_id = ?
       ''',
-      whereArgs: [
-        pointDeVenteId,
-        sousProduitId,
-      ],
+      whereArgs: [pointDeVenteId, sousProduitId],
     );
   }
 
@@ -195,11 +173,7 @@ class StockRepository {
       WHERE point_de_vente_id = ?
         AND sous_produit_id = ?
       ''',
-      [
-        quantite,
-        pointDeVenteId,
-        sousProduitId,
-      ],
+      [quantite, pointDeVenteId, sousProduitId],
     );
   }
 
@@ -225,12 +199,7 @@ class StockRepository {
         AND sous_produit_id = ?
         AND quantite >= ?
       ''',
-      [
-        quantite,
-        pointDeVenteId,
-        sousProduitId,
-        quantite,
-      ],
+      [quantite, pointDeVenteId, sousProduitId, quantite],
     );
   }
 
@@ -238,17 +207,11 @@ class StockRepository {
   Future<int> supprimer(int id) async {
     final db = await _db;
 
-    return db.delete(
-      DatabaseTables.stock,
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    return db.delete(DatabaseTables.stock, where: 'id = ?', whereArgs: [id]);
   }
 
   /// Compte les lignes de stock d'un point de vente.
-  Future<int> compterParPointVente(
-    int pointDeVenteId,
-  ) async {
+  Future<int> compterParPointVente(int pointDeVenteId) async {
     final db = await _db;
 
     final resultats = await db.rawQuery(
