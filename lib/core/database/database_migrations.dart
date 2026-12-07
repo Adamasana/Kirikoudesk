@@ -310,6 +310,16 @@ class DatabaseMigrations {
       ON ${DatabaseTables.commande}(encaisse_par)
     ''');
 
+    await db.execute('''
+      CREATE INDEX idx_commande_facture_periode
+      ON ${DatabaseTables.commande}(statut_local, origine, date_validation)
+    ''');
+
+    await db.execute('''
+      CREATE INDEX idx_shop_commande_id
+      ON ${DatabaseTables.shop}(commande_id, id)
+    ''');
+
     // ============================================================
     // INVENTAIRE
     // ============================================================
@@ -476,6 +486,17 @@ class DatabaseMigrations {
 
     if (oldVersion < 4) {
       await creerTablesInventaire(db);
+    }
+
+    if (oldVersion < 5) {
+      await db.execute('''
+        CREATE INDEX IF NOT EXISTS idx_commande_facture_periode
+        ON ${DatabaseTables.commande}(statut_local, origine, date_validation)
+      ''');
+      await db.execute('''
+        CREATE INDEX IF NOT EXISTS idx_shop_commande_id
+        ON ${DatabaseTables.shop}(commande_id, id)
+      ''');
     }
   }
 }

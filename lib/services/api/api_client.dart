@@ -28,7 +28,7 @@ class ApiClient {
 
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://kirikoubf.com/api/desktop',
+    defaultValue: 'http://127.0.0.1:8000/api/desktop',
   );
 
   final http.Client _client;
@@ -212,9 +212,17 @@ class ApiClient {
       try {
         donnees = jsonDecode(reponse.body);
       } catch (_) {
+        final chemin = reponse.request?.url.path;
+        if (reponse.statusCode == 404) {
+          final endpoint = chemin == null ? '' : ' ($chemin)';
+          throw ApiException(
+            'Route API introuvable (404)$endpoint. Vérifie que le serveur connecté contient cette API et que API_BASE_URL pointe vers le bon environnement.',
+            reponse.statusCode,
+            data: null,
+          );
+        }
         throw ApiException(
-          'La réponse du serveur n’est pas un JSON valide.\n'
-          'Réponse reçue : ${reponse.body}',
+          'Le serveur a renvoyé une réponse non JSON (${reponse.statusCode}). Vérifie l’adresse de l’API et le déploiement du serveur.',
           reponse.statusCode,
           data: null,
         );

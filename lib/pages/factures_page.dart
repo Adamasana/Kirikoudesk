@@ -57,7 +57,7 @@ class FacturesPageState extends State<FacturesPage> {
     });
 
     try {
-      final factures = await _factureRepository.obtenirDerniers30Jours();
+      final factures = await _factureRepository.obtenirHierEtAujourdhui();
 
       if (!mounted) {
         return;
@@ -134,7 +134,7 @@ class FacturesPageState extends State<FacturesPage> {
     try {
       await _factureSyncService.synchroniser();
 
-      final factures = await _factureRepository.obtenirDerniers30Jours();
+      final factures = await _factureRepository.obtenirHierEtAujourdhui();
 
       if (!mounted) {
         return;

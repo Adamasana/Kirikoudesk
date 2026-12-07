@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../core/database/database_helper.dart';
 import '../core/database/database_tables.dart';
 import '../models/facture.dart';
+import '../utils/periode_factures.dart';
 
 class FactureRepository {
   const FactureRepository();
@@ -12,71 +13,31 @@ class FactureRepository {
   // ============================================================
 
   Future<List<Facture>> obtenirToutes() async {
-    final db = await DatabaseHelper.obtenirBase();
+    return obtenirHierEtAujourdhui();
+  }
 
+  Future<List<Facture>> obtenirHierEtAujourdhui() async {
+    final db = await DatabaseHelper.obtenirBase();
+    final periode = PeriodeFactures.bornes;
     final commandes = await db.query(
       DatabaseTables.commande,
-      where:
-          'statut_local = ? '
-          'AND origine = ?',
-      whereArgs: [
-        'Facture',
-        'Caisse',
-      ],
-      orderBy: 'date_creation DESC',
+      where: 'statut_local = ? AND origine = ? AND date_validation >= ? AND date_validation < ?',
+      whereArgs: ['Facture', 'Caisse', periode.debut.toIso8601String(), periode.fin.toIso8601String()],
+      orderBy: 'date_validation DESC',
     );
-
     final factures = <Facture>[];
-
     for (final commande in commandes) {
-      factures.add(
-        await _construireFacture(
-          db,
-          commande,
-        ),
-      );
+      factures.add(await _construireFacture(db, commande));
     }
-
     return factures;
   }
 
   // ============================================================
-  // 30 DERNIERS JOURS
+  // Compatibilité avec les anciens appels : la période est hier + aujourd’hui.
   // ============================================================
 
   Future<List<Facture>> obtenirDerniers30Jours() async {
-    final db = await DatabaseHelper.obtenirBase();
-
-    final dateLimite = DateTime.now().subtract(
-      const Duration(days: 30),
-    );
-
-    final commandes = await db.query(
-      DatabaseTables.commande,
-      where:
-          'statut_local = ? '
-          'AND origine = ? '
-          'AND date_creation >= ?',
-      whereArgs: [
-        'Facture',
-        'Caisse',
-        dateLimite.toIso8601String(),
-      ],
-      orderBy: 'date_creation DESC',
-    );
-
-    final factures = <Facture>[];
-
-    for (final commande in commandes) {
-      factures.add(
-        await _construireFacture(
-          db,
-          commande,
-        ),
-      );
-    }
-
-    return factures;
+    return obtenirHierEtAujourdhui();
   }
 
   // ============================================================
@@ -155,27 +116,26 @@ class FactureRepository {
     final texte = recherche.trim();
 
     if (texte.isEmpty) {
-      return obtenirDerniers30Jours();
+      return obtenirHierEtAujourdhui();
     }
 
     final db = await DatabaseHelper.obtenirBase();
 
-    final dateLimite = DateTime.now().subtract(
-      const Duration(days: 30),
-    );
+    final periode = PeriodeFactures.bornes;
 
     final idDjango = int.tryParse(texte);
 
     String where =
         'statut_local = ? '
         'AND origine = ? '
-        'AND date_creation >= ? '
+        'AND date_validation >= ? AND date_validation < ? '
         'AND (nom LIKE ? OR telephone LIKE ?';
 
     final whereArgs = <dynamic>[
       'Facture',
       'Caisse',
-      dateLimite.toIso8601String(),
+      periode.debut.toIso8601String(),
+      periode.fin.toIso8601String(),
       '%$texte%',
       '%$texte%',
     ];
@@ -191,7 +151,7 @@ class FactureRepository {
       DatabaseTables.commande,
       where: where,
       whereArgs: whereArgs,
-      orderBy: 'date_creation DESC',
+      orderBy: 'date_validation DESC',
     );
 
     final factures = <Facture>[];
@@ -251,12 +211,17 @@ class FactureRepository {
     final commandeId =
         commande['id'] as int;
 
-    final shops = await db.query(
-      DatabaseTables.shop,
-      where: 'commande_id = ?',
-      whereArgs: [commandeId],
-      orderBy: 'id ASC',
-    );
+    final shops = await db.rawQuery('''
+      SELECT shop.*, sous_produit.identifiant AS _identifiant,
+             produit.nom AS _produit
+      FROM ${DatabaseTables.shop} AS shop
+      LEFT JOIN ${DatabaseTables.sousProduit} AS sous_produit
+        ON sous_produit.id = shop.article_id
+      LEFT JOIN ${DatabaseTables.produit} AS produit
+        ON produit.id = sous_produit.produit_id
+      WHERE shop.commande_id = ?
+      ORDER BY shop.id ASC
+    ''', [commandeId]);
 
     final produits = <Achat>[];
 
@@ -265,54 +230,8 @@ class FactureRepository {
         shop['article_id'],
       );
 
-      String identifiant = '';
-      String produit = '';
-
-      if (articleId != null) {
-        final sousProduits = await db.query(
-          DatabaseTables.sousProduit,
-          columns: [
-            'identifiant',
-            'produit_id',
-          ],
-          where: 'id = ?',
-          whereArgs: [articleId],
-          limit: 1,
-        );
-
-        if (sousProduits.isNotEmpty) {
-          final sousProduit =
-              sousProduits.first;
-
-          identifiant =
-              sousProduit['identifiant']
-                      ?.toString() ??
-                  '';
-
-          final produitId =
-              _convertirEnInt(
-            sousProduit['produit_id'],
-          );
-
-          if (produitId != null) {
-            final produitsResultats =
-                await db.query(
-              DatabaseTables.produit,
-              columns: ['nom'],
-              where: 'id = ?',
-              whereArgs: [produitId],
-              limit: 1,
-            );
-
-            if (produitsResultats.isNotEmpty) {
-              produit =
-                  produitsResultats.first['nom']
-                          ?.toString() ??
-                      '';
-            }
-          }
-        }
-      }
+      final identifiant = shop['_identifiant']?.toString() ?? '';
+      final produit = shop['_produit']?.toString() ?? '';
 
       produits.add(
         Achat(

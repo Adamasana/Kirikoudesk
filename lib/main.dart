@@ -16,6 +16,8 @@ import 'pages/caisse_page.dart';
 import 'pages/factures_page.dart';
 import 'pages/produit_page.dart';
 import 'pages/inventaire_page.dart';
+import 'pages/transfert_page.dart';
+import 'pages/approvisionnement_page.dart';
 import 'repositories/authentification_repository.dart';
 import 'repositories/equipe_repository.dart';
 import 'repositories/point_vente_repository.dart';
@@ -25,6 +27,8 @@ import 'services/session_expiree.dart';
 import 'services/api/api_client.dart';
 import 'services/synchronisation/synchronisation_globale_service.dart';
 import 'services/synchronisation/synchronisation_connexion_service.dart';
+import 'models/desktop_permissions.dart';
+import 'services/desktop_permissions_service.dart';
 import 'widgets/menu_lateral.dart';
 import 'theme/couleurs.dart';
 
@@ -138,9 +142,12 @@ class _DemarragePageState extends State<DemarragePage> {
       final preferences = await SharedPreferences.getInstance();
       final catalogueInitialise =
           preferences.getBool('catalogue_initialise') ?? false;
+      final permissionService = DesktopPermissionsService();
+      final permissions = await permissionService.charger();
+      await permissionService.fermer();
       var synchronisationCompleteEffectuee = false;
 
-      if (!catalogueInitialise) {
+      if (!catalogueInitialise && permissions.peutSynchroniserCatalogue) {
         if (!await _serveurApiJoignable()) {
           if (!mounted) return;
           Navigator.of(context).pushReplacement(
@@ -182,7 +189,8 @@ class _DemarragePageState extends State<DemarragePage> {
 
       final api = ApiClient();
       try {
-        if (!synchronisationCompleteEffectuee && await _serveurApiJoignable()) {
+        if (permissions.peutSynchroniserCatalogue &&
+            !synchronisationCompleteEffectuee && await _serveurApiJoignable()) {
           await api.get('/user/');
           final incremental = SynchronisationIncrementaleService();
           try {
@@ -306,6 +314,9 @@ class ApplicationPage extends StatefulWidget {
 class _ApplicationPageState extends State<ApplicationPage> {
   int _indexActif = 0;
   bool _menuOuvert = true;
+  bool _permissionsChargement = true;
+  DesktopPermissions _permissions =
+      const DesktopPermissions(<String, bool>{});
 
   // ============================================================
   // SYNCHRONISATION INCREMENTALE
@@ -350,7 +361,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // Cela évite de détruire l'état d'une page lorsqu'on change
   // de menu.
 
-  final List<Widget?> _pages = List<Widget?>.filled(5, null);
+  final List<Widget?> _pages = List<Widget?>.filled(7, null);
 
   final List<String> _titres = const [
     'Dashboard',
@@ -358,6 +369,8 @@ class _ApplicationPageState extends State<ApplicationPage> {
     'Factures',
     'Produit',
     'Inventaire',
+    'Transfert',
+    'Approvision',
   ];
 
   final List<String> _sousTitres = const [
@@ -366,6 +379,8 @@ class _ApplicationPageState extends State<ApplicationPage> {
     'Consultez et gérez vos factures.',
     'Gérez vos produits.',
     'Scannez et enregistrez les articles de votre inventaire.',
+    'Transférez du stock entre vos points de vente.',
+    'Ajoutez des sous-produits au stock de cette boutique.',
   ];
 
   @override
@@ -384,8 +399,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
       _verifierSessionAuServeur();
     }
 
-    // La première page est créée au démarrage.
-    _pages[0] = _creerPage(0);
+    unawaited(_chargerAutorisations());
 
     // Initialisation du service de synchronisation incrémentale.
     _synchronisationIncrementaleService = SynchronisationIncrementaleService();
@@ -402,10 +416,56 @@ class _ApplicationPageState extends State<ApplicationPage> {
       const Duration(minutes: 5),
       (_) {
         if (!mounted) return;
-        _demarrerSynchronisationArrierePlan();
+        _rafraichirDroitsEtSynchroniser();
       },
     );
   }
+
+  Future<void> _chargerAutorisations() async {
+    final service = DesktopPermissionsService();
+    try {
+      final autorisations = await service.charger();
+      if (!mounted) return;
+      setState(() {
+        _permissions = autorisations;
+        _permissionsChargement = false;
+        for (var i = 0; i < _pages.length; i++) {
+          if (!autorisations.indicesAutorises.contains(i)) _pages[i] = null;
+        }
+        if (!autorisations.autorise(_nomMenu(_indexActif))) {
+          _indexActif = autorisations.indicesAutorises.isEmpty
+              ? -1
+              : autorisations.indicesAutorises.first;
+        }
+        if (_indexActif >= 0 && _pages[_indexActif] == null) {
+          _pages[_indexActif] = _creerPage(_indexActif);
+        }
+      });
+      if (!widget.synchronisationInitialeFaite &&
+          autorisations.peutSynchroniserCatalogue) {
+        unawaited(_demarrerSynchronisationArrierePlan());
+      }
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'autorisations_desktop',
+        service: 'chargement des droits',
+        erreur: e,
+        stackTrace: st,
+      );
+      if (mounted) setState(() => _permissionsChargement = false);
+    } finally {
+      await service.fermer();
+    }
+  }
+
+  Future<void> _rafraichirDroitsEtSynchroniser() async {
+    await _chargerAutorisations();
+    await _demarrerSynchronisationArrierePlan();
+  }
+
+  String _nomMenu(int index) => const [
+    'dashboard', 'caisse', 'factures', 'produit', 'inventaire', 'transfert', 'approvision',
+  ][index.clamp(0, 6).toInt()];
 
   Future<void> _demarrerSynchronisationArrierePlan() async {
     try {
@@ -470,6 +530,18 @@ class _ApplicationPageState extends State<ApplicationPage> {
           estVisible: true,
         );
 
+      case 5:
+        return TransfertPage(
+          key: const ValueKey('transfert-page'),
+          estVisible: true,
+        );
+
+      case 6:
+        return ApprovisionnementPage(
+          key: const ValueKey('approvisionnement-page'),
+          estVisible: true,
+        );
+
       default:
         return DashboardPage(onMenuSelectionne: _selectionnerMenu);
     }
@@ -480,6 +552,21 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // ============================================================
 
   Widget _construirePages() {
+    if (_permissionsChargement) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (!_permissions.aUnAcces) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(28),
+          child: Text(
+            'Aucun accès desktop n’est attribué à ce compte. Contactez l’administrateur pour demander une autorisation.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontFamily: 'Inter', fontSize: 15),
+          ),
+        ),
+      );
+    }
     return IndexedStack(
       index: _indexActif,
       children: List.generate(_pages.length, (index) {
@@ -493,6 +580,9 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // ============================================================
 
   Future<Map<String, int>?> _synchroniserIncrementalement() async {
+    if (_permissionsChargement || !_permissions.peutSynchroniserCatalogue) {
+      return null;
+    }
     final points = await const PointVenteRepository().obtenirTous();
     final equipes = await const EquipeRepository().obtenirToutes();
     if (points.isEmpty || equipes.isEmpty) return null;
@@ -545,9 +635,12 @@ class _ApplicationPageState extends State<ApplicationPage> {
         MenuLateral(
           indexActif: _indexActif,
           menuOuvert: _menuOuvert,
+          menusAutorises: _permissions.indicesAutorises.toSet(),
           onMenuSelectionne: _selectionnerMenu,
           onDeconnexion: _seDeconnecter,
-          onSynchronisationGlobale: _synchroniserGlobalement,
+          onSynchronisationGlobale: _permissions.peutSynchroniserCatalogue
+              ? _synchroniserGlobalement
+              : null,
         ),
         Expanded(child: _construireZonePrincipale()),
       ],
@@ -585,9 +678,12 @@ class _ApplicationPageState extends State<ApplicationPage> {
           child: MenuLateral(
             indexActif: _indexActif,
             menuOuvert: true,
+            menusAutorises: _permissions.indicesAutorises.toSet(),
             onMenuSelectionne: _selectionnerMenu,
             onDeconnexion: _seDeconnecter,
-            onSynchronisationGlobale: _synchroniserGlobalement,
+            onSynchronisationGlobale: _permissions.peutSynchroniserCatalogue
+                ? _synchroniserGlobalement
+                : null,
           ),
         ),
       ],
@@ -629,7 +725,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _titres[_indexActif],
+                  _indexActif < 0 ? 'Accès non configuré' : _titres[_indexActif],
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -641,7 +737,9 @@ class _ApplicationPageState extends State<ApplicationPage> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  _sousTitres[_indexActif],
+                  _indexActif < 0
+                      ? 'Contactez l’administrateur pour demander un accès.'
+                      : _sousTitres[_indexActif],
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -729,7 +827,8 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // ============================================================
 
   void _selectionnerMenu(int index) {
-    if (index < 0 || index >= _pages.length) {
+    if (index < 0 || index >= _pages.length ||
+        !_permissions.indicesAutorises.contains(index)) {
       return;
     }
 
@@ -744,6 +843,20 @@ class _ApplicationPageState extends State<ApplicationPage> {
         _pages[4] = InventairePage(
           key: const ValueKey('inventaire-page'),
           estVisible: index == 4,
+        );
+      }
+
+      if (_pages[5] is TransfertPage) {
+        _pages[5] = TransfertPage(
+          key: const ValueKey('transfert-page'),
+          estVisible: index == 5,
+        );
+      }
+
+      if (_pages[6] is ApprovisionnementPage) {
+        _pages[6] = ApprovisionnementPage(
+          key: const ValueKey('approvisionnement-page'),
+          estVisible: index == 6,
         );
       }
 
@@ -767,6 +880,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // ============================================================
 
   Future<void> _synchroniserGlobalement() async {
+    if (!_permissions.peutSynchroniserCatalogue) return;
     final service = SynchronisationGlobaleService();
 
     try {

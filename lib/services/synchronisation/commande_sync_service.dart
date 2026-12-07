@@ -173,6 +173,7 @@ class CommandeSyncService {
       'nom': commande.nom,
       'telephone': commande.telephone,
       'remise': commande.remise,
+      'date_creation': commande.dateCreation.toUtc().toIso8601String(),
       'date': commande.dateValidation!.toUtc().toIso8601String(),
       'articles': articles,
     };

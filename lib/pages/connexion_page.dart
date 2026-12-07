@@ -6,6 +6,8 @@ import '../main.dart';
 import '../repositories/authentification_repository.dart';
 import '../services/journal_erreurs.dart';
 import '../services/synchronisation/synchronisation_connexion_service.dart';
+import '../services/desktop_permissions_service.dart';
+import '../models/desktop_permissions.dart';
 import '../theme/couleurs.dart';
 
 class ConnexionPage extends StatefulWidget {
@@ -111,14 +113,26 @@ class _ConnexionPageState extends State<ConnexionPage> {
         motDePasse: _motDePasseController.text,
       );
 
-      final preferences = await SharedPreferences.getInstance();
-      await preferences.setBool('catalogue_initialise', false);
-      final synchronisation = SynchronisationConnexionService();
+      final permissionsService = DesktopPermissionsService();
+      late final DesktopPermissions permissions;
       try {
-        await synchronisation.synchroniserApresConnexion();
-        await preferences.setBool('catalogue_initialise', true);
+        permissions = await permissionsService.charger(
+          utiliserCacheHorsLigne: false,
+        );
       } finally {
-        synchronisation.fermer();
+        await permissionsService.fermer();
+      }
+
+      final preferences = await SharedPreferences.getInstance();
+      if (permissions.peutSynchroniserCatalogue) {
+        await preferences.setBool('catalogue_initialise', false);
+        final synchronisation = SynchronisationConnexionService();
+        try {
+          await synchronisation.synchroniserApresConnexion();
+          await preferences.setBool('catalogue_initialise', true);
+        } finally {
+          synchronisation.fermer();
+        }
       }
 
       if (!mounted) {

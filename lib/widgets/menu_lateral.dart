@@ -8,6 +8,7 @@ class MenuLateral extends StatefulWidget {
   final bool menuOuvert;
   final ValueChanged<int> onMenuSelectionne;
   final VoidCallback onDeconnexion;
+  final Set<int> menusAutorises;
 
   // ==========================================================
   // SYNCHRONISATION GLOBALE
@@ -21,6 +22,7 @@ class MenuLateral extends StatefulWidget {
     required this.menuOuvert,
     required this.onMenuSelectionne,
     required this.onDeconnexion,
+    required this.menusAutorises,
     this.onSynchronisationGlobale,
   });
 
@@ -48,6 +50,8 @@ class _MenuLateralState extends State<MenuLateral> {
     _ElementMenu(titre: 'Factures', icone: Icons.receipt_long_outlined),
     _ElementMenu(titre: 'Produit', icone: Icons.inventory_2_outlined),
     _ElementMenu(titre: 'Inventaire', icone: Icons.qr_code_scanner_outlined),
+    _ElementMenu(titre: 'Transfert', icone: Icons.local_shipping_outlined),
+    _ElementMenu(titre: 'Approvision', icone: Icons.add_box_outlined),
   ];
 
   @override
@@ -246,13 +250,10 @@ class _MenuLateralState extends State<MenuLateral> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 16, 10, 10),
       child: Column(
-        children: List.generate(
-          _menus.length,
-          (index) => Padding(
+        children: [for (final index in widget.menusAutorises.toList()..sort()) Padding(
             padding: const EdgeInsets.only(bottom: 5),
             child: _construireElementMenu(index: index, element: _menus[index]),
-          ),
-        ),
+          )],
       ),
     );
   }
@@ -463,7 +464,7 @@ class _MenuLateralState extends State<MenuLateral> {
                 // ------------------------------------------------
                 // SYNCHRONISATION
                 // ------------------------------------------------
-                SizedBox(
+                if (widget.onSynchronisationGlobale != null) SizedBox(
                   width: 38,
                   height: 48,
                   child: IconButton(

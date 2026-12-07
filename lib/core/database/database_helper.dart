@@ -10,7 +10,7 @@ import 'database_migrations.dart';
 
 class DatabaseHelper {
   static const String nomBase = 'kirikoubf.db';
-  static const int versionBase = 4;
+  static const int versionBase = 5;
 
   static Database? _base;
 

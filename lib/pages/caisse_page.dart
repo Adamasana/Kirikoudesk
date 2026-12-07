@@ -38,6 +38,7 @@ class CaissePageState extends State<CaissePage> {
   List<Commande> _commandes = [];
   List<Produit> _produits = [];
   List<SousProduit> _sousProduits = [];
+  bool _catalogueCharge = false;
 
   bool _chargement = true;
 
@@ -60,7 +61,7 @@ class CaissePageState extends State<CaissePage> {
 
     HardwareKeyboard.instance.addHandler(_gererEvenementScanner);
 
-    _chargerDonnees();
+    _chargerDonnees(rechargerCatalogue: true);
   }
 
   @override
@@ -78,7 +79,7 @@ class CaissePageState extends State<CaissePage> {
   // CHARGEMENT
   // ============================================================
 
-  Future<void> _chargerDonnees() async {
+  Future<void> _chargerDonnees({bool rechargerCatalogue = false}) async {
     if (mounted) {
       setState(() {
         _chargement = true;
@@ -111,9 +112,13 @@ class CaissePageState extends State<CaissePage> {
       debugPrint('==============================================');
       debugPrint('');
 
-      final produits = await _produitRepository.obtenirTous();
-
-      final sousProduits = await _sousProduitRepository.obtenirTous();
+      final doitChargerCatalogue = rechargerCatalogue || !_catalogueCharge;
+      final produits = doitChargerCatalogue
+          ? await _produitRepository.obtenirTous()
+          : _produits;
+      final sousProduits = doitChargerCatalogue
+          ? await _sousProduitRepository.obtenirTous()
+          : _sousProduits;
 
       if (!mounted) {
         return;
@@ -123,6 +128,7 @@ class CaissePageState extends State<CaissePage> {
         _commandes = commandes;
         _produits = produits;
         _sousProduits = sousProduits;
+        _catalogueCharge = true;
         _chargement = false;
       });
     } catch (e, stackTrace) {
@@ -166,7 +172,7 @@ class CaissePageState extends State<CaissePage> {
   // ============================================================
 
   Future<void> actualiser() async {
-    await _chargerDonnees();
+    await _chargerDonnees(rechargerCatalogue: true);
   }
 
   // ============================================================

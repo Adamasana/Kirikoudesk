@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import '../api/api_client.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/database/database_tables.dart';
+import '../../utils/periode_factures.dart';
 
 class FactureSyncService {
   final ApiClient _apiClient;
@@ -30,16 +31,14 @@ class FactureSyncService {
 
     final db = await DatabaseHelper.obtenirBase();
 
-    final dateLimite = DateTime.now().subtract(
-      const Duration(days: 30),
-    );
+    final periode = PeriodeFactures.bornes;
 
     int nombreSynchronise = 0;
 
     // ==========================================================
     // IDENTIFIANTS DJANGO DES FACTURES PRESENTES EN LIGNE
     //
-    // On ne conserve ici que les factures des 30 derniers jours.
+    // On ne conserve ici que les factures d’hier et d’aujourd’hui.
     //
     // Cela nous permettra ensuite de détecter les factures
     // supprimées en ligne.
@@ -62,6 +61,11 @@ class FactureSyncService {
             continue;
           }
 
+          final dateFacture = _convertirDate(element['date']);
+          if (!PeriodeFactures.contient(dateFacture, periode: periode)) {
+            continue;
+          }
+
           final dateCreation = _convertirDate(
             element['date_creation'],
           );
@@ -71,16 +75,8 @@ class FactureSyncService {
           );
 
           // ----------------------------------------------------
-          // NE CONSERVER QUE LES 30 DERNIERS JOURS
+          // NE CONSERVER QUE HIER ET AUJOURD’HUI
           // ----------------------------------------------------
-
-          final dateReference =
-              dateUpdate ?? dateCreation;
-
-          if (dateReference != null &&
-              dateReference.isBefore(dateLimite)) {
-            continue;
-          }
 
           // ----------------------------------------------------
           // Cette facture existe actuellement sur Django.
@@ -116,7 +112,7 @@ class FactureSyncService {
         await _supprimerFacturesSupprimeesEnLigne(
           transaction,
           idsDjangoDistants,
-          dateLimite,
+          periode,
         );
       },
     );
@@ -264,7 +260,7 @@ class FactureSyncService {
   Future<void> _supprimerFacturesSupprimeesEnLigne(
     DatabaseExecutor transaction,
     Set<int> idsDjangoDistants,
-    DateTime dateLimite,
+    ({DateTime debut, DateTime fin}) periode,
   ) async {
     // ----------------------------------------------------------
     // Récupérer uniquement les factures locales qui ont déjà été
@@ -281,7 +277,7 @@ class FactureSyncService {
       columns: [
         'id',
         'id_django',
-        'date_creation',
+        'date_validation',
         'sync_status',
         'statut_local',
         'origine',
@@ -291,13 +287,15 @@ class FactureSyncService {
         AND origine = ?
         AND sync_status = ?
         AND id_django IS NOT NULL
-        AND date_creation >= ?
+        AND date_validation >= ?
+        AND date_validation < ?
       ''',
       whereArgs: [
         'Facture',
         'Caisse',
         'synced',
-        dateLimite.toIso8601String(),
+        periode.debut.toIso8601String(),
+        periode.fin.toIso8601String(),
       ],
     );
 
@@ -439,6 +437,8 @@ class FactureSyncService {
       'date_creation':
           dateCreationEffective
               .toIso8601String(),
+
+      'date_validation': _convertirDate(facture['date'])?.toLocal().toIso8601String(),
 
       'date_update':
           dateUpdate?.toIso8601String(),
