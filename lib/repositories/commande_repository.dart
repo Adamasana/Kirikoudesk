@@ -1495,6 +1495,52 @@ class CommandeRepository {
     });
   }
 
+  /// Dernier recours après échec de synchronisation : retire uniquement les
+  /// commandes non confirmées par Django. Les commandes confirmées restent.
+  Future<int> supprimerCommandesNonSynchroniseesDernierRecours() async {
+    final db = await DatabaseHelper.obtenirBase();
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        DatabaseTables.commande,
+        columns: ['id'],
+        where: "sync_status != 'synced' AND id_django IS NULL",
+      );
+      for (final row in rows) {
+        await txn.delete(
+          DatabaseTables.commande,
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+      }
+      return rows.length;
+    });
+  }
+
+  Future<void> supprimerCommandeNonSynchroniseeDernierRecours(
+    int commandeId,
+  ) async {
+    final db = await DatabaseHelper.obtenirBase();
+    await db.transaction((txn) async {
+      final rows = await txn.query(
+        DatabaseTables.commande,
+        columns: ['sync_status', 'id_django'],
+        where: 'id = ?',
+        whereArgs: [commandeId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      if (rows.first['sync_status'] == 'synced' ||
+          rows.first['id_django'] != null) {
+        return;
+      }
+      await txn.delete(
+        DatabaseTables.commande,
+        where: 'id = ?',
+        whereArgs: [commandeId],
+      );
+    });
+  }
+
   // ============================================================
   // METTRE À JOUR INFORMATIONS
   // ============================================================
@@ -1685,6 +1731,22 @@ class CommandeRepository {
     return Sqflite.firstIntValue(resultats) ?? 0;
   }
 
+  /// Compte les commandes qui ne sont pas encore enregistrées sur Django.
+  /// Les brouillons, commandes validées, et commandes en erreur sont inclus.
+  Future<int> compterCommandesNonSynchronisees() async {
+    final db = await DatabaseHelper.obtenirBase();
+
+    final resultats = await db.rawQuery(
+      'SELECT COUNT(*) AS total '
+      'FROM ${DatabaseTables.commande} '
+      "WHERE sync_status IS NULL "
+      "OR sync_status != 'synced' "
+      'OR id_django IS NULL',
+    );
+
+    return Sqflite.firstIntValue(resultats) ?? 0;
+  }
+
   // ============================================================
   // CODE SOUS-PRODUIT
   // ============================================================
@@ -1812,6 +1874,12 @@ class CommandeRepositoryException implements Exception {
 
     return '$message Cause : $cause';
   }
+}
+
+class CommandesLocalesNonSynchroniseesException implements Exception {
+  final int nombre;
+
+  const CommandesLocalesNonSynchroniseesException(this.nombre);
 }
 
 // ============================================================================

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../services/api/api_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,9 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../main.dart';
 import '../repositories/authentification_repository.dart';
 import '../services/journal_erreurs.dart';
-import '../services/synchronisation/synchronisation_connexion_service.dart';
-import '../services/desktop_permissions_service.dart';
-import '../models/desktop_permissions.dart';
+import '../services/mise_a_jour/mise_a_jour_service.dart';
 import '../theme/couleurs.dart';
 
 class ConnexionPage extends StatefulWidget {
@@ -19,7 +19,8 @@ class ConnexionPage extends StatefulWidget {
   State<ConnexionPage> createState() => _ConnexionPageState();
 }
 
-class _ConnexionPageState extends State<ConnexionPage> {
+class _ConnexionPageState extends State<ConnexionPage>
+    with WidgetsBindingObserver {
   final _formKey = GlobalKey<FormState>();
 
   final _emailController = TextEditingController();
@@ -27,25 +28,115 @@ class _ConnexionPageState extends State<ConnexionPage> {
 
   final AuthentificationRepository _authentificationRepository =
       AuthentificationRepository();
+  final MiseAJourService _miseAJourService = MiseAJourService();
 
   bool _afficherMotDePasse = false;
   bool _seSouvenir = false;
   bool _connexionEnCours = false;
+  bool _miseAJourEnCours = false;
+  bool _verificationMiseAJourEnCours = false;
+  double _progressionMiseAJour = 0;
+  MiseAJourDesktop? _miseAJourDisponible;
+  String? _erreurVerificationMiseAJour;
 
   String? _erreurConnexion;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _erreurConnexion = widget.erreurInitiale;
+    unawaited(_chercherMiseAJour());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_chercherMiseAJour());
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _emailController.dispose();
     _motDePasseController.dispose();
     _authentificationRepository.fermer();
+    _miseAJourService.fermer();
     super.dispose();
+  }
+
+  Future<void> _chercherMiseAJour() async {
+    if (_verificationMiseAJourEnCours || !mounted) return;
+    setState(() {
+      _verificationMiseAJourEnCours = true;
+      _erreurVerificationMiseAJour = null;
+    });
+    try {
+      final miseAJour = await _miseAJourService.verifier();
+      if (mounted) {
+        setState(() {
+          _miseAJourDisponible = miseAJour;
+          _erreurVerificationMiseAJour = null;
+        });
+      }
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'verification_mise_a_jour',
+        service: 'recherche de version desktop',
+        erreur: e,
+        stackTrace: st,
+      );
+      if (mounted) {
+        setState(
+          () => _erreurVerificationMiseAJour =
+              'Vérification impossible. Vérifie la connexion Internet puis réessaie.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _verificationMiseAJourEnCours = false);
+      }
+    }
+  }
+
+  Future<void> _installerMiseAJour() async {
+    final miseAJour = _miseAJourDisponible;
+    if (miseAJour == null || _miseAJourEnCours) return;
+    setState(() {
+      _miseAJourEnCours = true;
+      _progressionMiseAJour = 0;
+    });
+    try {
+      final fichier = await _miseAJourService.telechargerEtVerifier(
+        miseAJour,
+        onProgression: (progression) {
+          if (!mounted ||
+              progression - _progressionMiseAJour < 0.02 && progression < 1) {
+            return;
+          }
+          setState(() => _progressionMiseAJour = progression);
+        },
+      );
+      await _miseAJourService.lancerInstallateurEtFermer(fichier);
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'installation_mise_a_jour',
+        service: 'téléchargement ou lancement de l’installateur',
+        erreur: e,
+        stackTrace: st,
+        contexte: {'version': miseAJour.version},
+      );
+      if (mounted) {
+        setState(() => _miseAJourEnCours = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Mise à jour impossible : $e'),
+            backgroundColor: Couleurs.danger,
+          ),
+        );
+      }
+    }
   }
 
   // ============================================================
@@ -113,26 +204,16 @@ class _ConnexionPageState extends State<ConnexionPage> {
         motDePasse: _motDePasseController.text,
       );
 
-      final permissionsService = DesktopPermissionsService();
-      late final DesktopPermissions permissions;
       try {
-        permissions = await permissionsService.charger(
-          utiliserCacheHorsLigne: false,
-        );
-      } finally {
-        await permissionsService.fermer();
-      }
-
-      final preferences = await SharedPreferences.getInstance();
-      if (permissions.peutSynchroniserCatalogue) {
+        final preferences = await SharedPreferences.getInstance();
         await preferences.setBool('catalogue_initialise', false);
-        final synchronisation = SynchronisationConnexionService();
-        try {
-          await synchronisation.synchroniserApresConnexion();
-          await preferences.setBool('catalogue_initialise', true);
-        } finally {
-          synchronisation.fermer();
-        }
+      } catch (e, st) {
+        await JournalErreurs.enregistrer(
+          type: 'synchronisation_connexion',
+          service: 'préparation du catalogue local',
+          erreur: e,
+          stackTrace: st,
+        );
       }
 
       if (!mounted) {
@@ -147,7 +228,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
         MaterialPageRoute(
           builder: (_) => const ApplicationPage(
             premiereConnexion: true,
-            synchronisationInitialeFaite: true,
+            synchronisationInitialeFaite: false,
           ),
         ),
       );
@@ -195,8 +276,8 @@ class _ConnexionPageState extends State<ConnexionPage> {
       setState(() {
         _connexionEnCours = false;
         _erreurConnexion =
-            'Connexion établie, mais les données n’ont pas été synchronisées. '
-            'Réessaie avant d’ouvrir l’application.\n$e';
+            'La connexion est établie, mais une erreur locale '
+            'empêche l’ouverture de l’application : $e';
       });
     }
   }
@@ -365,6 +446,14 @@ class _ConnexionPageState extends State<ConnexionPage> {
             const SizedBox(height: 25),
 
             _construireBoutonConnexion(),
+
+            if (_miseAJourDisponible != null ||
+                _miseAJourEnCours ||
+                _verificationMiseAJourEnCours ||
+                _erreurVerificationMiseAJour != null) ...[
+              const SizedBox(height: 12),
+              _construireBoutonMiseAJour(),
+            ],
 
             const SizedBox(height: 27),
 
@@ -577,7 +666,7 @@ class _ConnexionPageState extends State<ConnexionPage> {
                       ),
                     ),
                     SizedBox(width: 10),
-                    Text('Synchronisation des données…'),
+                    Text('Connexion en cours…'),
                   ],
                 )
               : const Text(
@@ -588,6 +677,78 @@ class _ConnexionPageState extends State<ConnexionPage> {
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+        ),
+      ),
+    );
+  }
+
+  Widget _construireBoutonMiseAJour() {
+    final miseAJour = _miseAJourDisponible;
+    if (_erreurVerificationMiseAJour != null && miseAJour == null) {
+      return Column(
+        children: [
+          Text(
+            _erreurVerificationMiseAJour!,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontFamily: 'Inter',
+              fontSize: 12,
+              color: Couleurs.muted,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 45,
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _verificationMiseAJourEnCours
+                  ? null
+                  : _chercherMiseAJour,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Vérifier à nouveau'),
+            ),
+          ),
+        ],
+      );
+    }
+    if (_verificationMiseAJourEnCours && miseAJour == null) {
+      return const SizedBox(
+        height: 40,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox.square(
+              dimension: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 9),
+            Text(
+              'Recherche de mises à jour…',
+              style: TextStyle(fontFamily: 'Inter', fontSize: 12),
+            ),
+          ],
+        ),
+      );
+    }
+    return SizedBox(
+      height: 49,
+      child: OutlinedButton.icon(
+        onPressed: _miseAJourEnCours ? null : _installerMiseAJour,
+        icon: _miseAJourEnCours
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.system_update_alt),
+        label: Text(
+          _miseAJourEnCours
+              ? 'Téléchargement ${(100 * _progressionMiseAJour).round()} %…'
+              : 'Mettre à jour vers ${miseAJour?.version ?? ''}',
+        ),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: Couleurs.primaire,
+          side: const BorderSide(color: Couleurs.primaire),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
       ),
     );

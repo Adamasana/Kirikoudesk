@@ -28,7 +28,7 @@ class ApiClient {
 
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://127.0.0.1:8000/api/desktop',
+    defaultValue: 'https://kirikoubf.com/api/desktop',
   );
 
   final http.Client _client;
@@ -138,11 +138,11 @@ class ApiClient {
   /// Récupère les sous-produits dont l'ID est supérieur
   /// au dernier ID déjà synchronisé localement.
   ///
-  /// Récupère également les stocks associés à ces
-  /// nouveaux sous-produits.
+  /// Récupère les stocks liés aux nouveaux sous-produits ainsi que les
+  /// nouveaux stocks de sous-produits déjà connus localement.
   ///
   /// API :
-  /// GET /sous-produits/nouveaux/?dernier_id=ID
+  /// GET /sous-produits/nouveaux/?dernier_id=ID&dernier_stock_id=ID
   ///
   /// Retour attendu :
   /// {
@@ -156,9 +156,13 @@ class ApiClient {
 
   Future<Map<String, dynamic>> obtenirNouveauxSousProduits({
     required int dernierId,
+    required int dernierStockId,
     String? token,
   }) async {
-    return get('/sous-produits/nouveaux/?dernier_id=$dernierId', token: token);
+    return get(
+      '/sous-produits/nouveaux/?dernier_id=$dernierId&dernier_stock_id=$dernierStockId',
+      token: token,
+    );
   }
 
   // ============================================================

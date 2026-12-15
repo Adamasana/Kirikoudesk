@@ -1,4 +1,3 @@
-
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -10,7 +9,7 @@ import 'database_migrations.dart';
 
 class DatabaseHelper {
   static const String nomBase = 'kirikoubf.db';
-  static const int versionBase = 5;
+  static const int versionBase = 7;
 
   static Database? _base;
 
@@ -21,12 +20,9 @@ class DatabaseHelper {
   // ============================================================
 
   static Future<String> obtenirCheminBase() async {
-    final dossierApplication =
-        await getApplicationSupportDirectory();
+    final dossierApplication = await getApplicationSupportDirectory();
 
-    final dossierBase = Directory(
-      p.join(dossierApplication.path, 'KirikouBF'),
-    );
+    final dossierBase = Directory(p.join(dossierApplication.path, 'KirikouBF'));
 
     await dossierBase.create(recursive: true);
 
@@ -61,15 +57,9 @@ class DatabaseHelper {
       },
 
       onUpgrade: (db, oldVersion, newVersion) async {
-        debugPrint(
-          'Migration SQLite : $oldVersion vers $newVersion',
-        );
+        debugPrint('Migration SQLite : $oldVersion vers $newVersion');
 
-        await DatabaseMigrations.onUpgrade(
-          db,
-          oldVersion,
-          newVersion,
-        );
+        await DatabaseMigrations.onUpgrade(db, oldVersion, newVersion);
       },
     );
 
@@ -81,13 +71,9 @@ class DatabaseHelper {
     // CREATE TABLE IF NOT EXISTS évite de recréer une table
     // qui existe déjà et préserve ses curseurs.
 
-    await DatabaseMigrations.creerTableSynchronisationIncrementale(
-      _base!,
-    );
+    await DatabaseMigrations.creerTableSynchronisationIncrementale(_base!);
 
-    debugPrint(
-      'Table synchronisation_incrementale vérifiée.',
-    );
+    debugPrint('Table synchronisation_incrementale vérifiée.');
 
     return _base!;
   }

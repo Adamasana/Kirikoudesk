@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../models/point_vente.dart';
 import '../models/transfert_stock.dart';
+import '../repositories/operation_brouillon_repository.dart';
 import '../services/journal_erreurs.dart';
+import '../services/api/api_client.dart';
 import '../theme/couleurs.dart';
 import '../widgets/transfert_dialogs.dart';
 
@@ -26,6 +28,7 @@ class TransfertCreationPage extends StatefulWidget {
   final List<PointVente> destinations;
   final Map<String, String> libelles;
   final String requestId;
+  final int utilisateurId;
   final CreerTransfertOperation onValider;
 
   const TransfertCreationPage({
@@ -35,6 +38,7 @@ class TransfertCreationPage extends StatefulWidget {
     required this.destinations,
     required this.libelles,
     required this.requestId,
+    required this.utilisateurId,
     required this.onValider,
   });
 
@@ -48,6 +52,11 @@ class _TransfertCreationPageState extends State<TransfertCreationPage> {
   Map<String, int> _quantites = {};
   bool _envoi = false;
   String? _erreur;
+  final OperationBrouillonRepository _brouillons =
+      OperationBrouillonRepository();
+  late String _requestId = widget.requestId;
+  bool _pret = false;
+  final Set<String> _codesInconnus = {};
 
   @override
   void initState() {
@@ -55,7 +64,55 @@ class _TransfertCreationPageState extends State<TransfertCreationPage> {
     if (widget.destinations.isNotEmpty) {
       _destinationId = widget.destinations.first.id;
     }
+    _reprendreBrouillon();
   }
+
+  Future<void> _reprendreBrouillon() async {
+    final draft = await _brouillons.obtenir(
+      type: 'transfert_creation',
+      utilisateurId: widget.utilisateurId,
+      pointVenteId: widget.pointDepartId,
+    );
+    if (!mounted) return;
+    if (draft != null) {
+      _requestId = draft.id;
+      _destinationId =
+          int.tryParse('${draft.donnees['destination'] ?? ''}') ??
+          _destinationId;
+      final raw = draft.donnees['quantites'];
+      if (raw is Map)
+        _quantites = raw.map(
+          (k, v) => MapEntry(k.toString(), int.tryParse(v.toString()) ?? 0),
+        );
+      final inconnus = draft.donnees['inconnus'];
+      if (inconnus is List)
+        _codesInconnus.addAll(inconnus.map((e) => e.toString()));
+      _etape = draft.donnees['etape'] == 1 ? 1 : 0;
+    }
+    setState(() => _pret = true);
+    if (draft != null && _quantites.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Brouillon de transfert repris : ${_quantites.values.fold<int>(0, (a, b) => a + b)} scan(s) retrouvé(s).',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _sauver() => _brouillons.enregistrer(
+    id: _requestId,
+    type: 'transfert_creation',
+    utilisateurId: widget.utilisateurId,
+    pointVenteId: widget.pointDepartId,
+    donnees: {
+      'destination': _destinationId,
+      'quantites': _quantites,
+      'etape': _etape,
+      'inconnus': _codesInconnus.toList(),
+    },
+  );
 
   Future<void> _valider() async {
     final destinationId = _destinationId;
@@ -68,7 +125,12 @@ class _TransfertCreationPageState extends State<TransfertCreationPage> {
       final transfert = await widget.onValider(
         destinationId,
         Map.of(_quantites),
-        widget.requestId,
+        _requestId,
+      );
+      await _brouillons.supprimer(
+        type: 'transfert_creation',
+        utilisateurId: widget.utilisateurId,
+        pointVenteId: widget.pointDepartId,
       );
       if (mounted) Navigator.of(context).pop(transfert);
     } catch (e, st) {
@@ -80,7 +142,18 @@ class _TransfertCreationPageState extends State<TransfertCreationPage> {
           stackTrace: st,
         ),
       );
-      if (mounted) setState(() => _erreur = _messageErreur(e));
+      if (e is ApiException && e.data is Map) {
+        final codes = (e.data as Map)['codes'];
+        if (codes is List)
+          _codesInconnus.addAll(codes.map((code) => code.toString()));
+      }
+      if (mounted)
+        setState(
+          () => _erreur = e is ApiException && e.statusCode == 400
+              ? 'Certains codes ne correspondent à aucun sous-produit du catalogue. Retire-les puis valide à nouveau.'
+              : _messageErreur(e),
+        );
+      await _sauver();
     } finally {
       if (mounted) setState(() => _envoi = false);
     }
@@ -99,149 +172,206 @@ class _TransfertCreationPageState extends State<TransfertCreationPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _EnteteOperation(
-                titre: _etape == 0
-                    ? 'Nouveau transfert'
-                    : 'Vérifier le transfert',
-                sousTitre: _etape == 0
-                    ? 'Scanne les sous-produits à envoyer.'
-                    : 'Vérifie les codes et les quantités avant le débit du stock.',
-                etape: _etape,
-                onRetour: _envoi
-                    ? null
-                    : () => Navigator.of(context).maybePop(),
-              ),
-              SizedBox(height: compact ? 10 : 18),
-              if (_etape == 0) ...[
-                Row(
-                  children: [
-                    Expanded(
-                      child: _InfoOperation(
-                        titre: 'Boutique de départ',
-                        valeur: widget.pointDepart,
-                        icone: Icons.store_outlined,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        initialValue: _destinationId,
-                        decoration: const InputDecoration(
-                          labelText: 'Boutique destinataire',
-                          filled: true,
-                          fillColor: Couleurs.blanc,
-                          border: OutlineInputBorder(),
+              if (!_pret)
+                const Expanded(
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else ...[
+                _EnteteOperation(
+                  titre: _etape == 0
+                      ? 'Nouveau transfert'
+                      : 'Vérifier le transfert',
+                  sousTitre: _etape == 0
+                      ? 'Scanne les sous-produits à envoyer.'
+                      : 'Vérifie les codes et les quantités avant le débit du stock.',
+                  etape: _etape,
+                  onRetour: _envoi
+                      ? null
+                      : () => Navigator.of(context).maybePop(),
+                ),
+                SizedBox(height: compact ? 10 : 18),
+                if (_etape == 0) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _InfoOperation(
+                          titre: 'Boutique de départ',
+                          valeur: widget.pointDepart,
+                          icone: Icons.store_outlined,
                         ),
-                        items: widget.destinations
-                            .map(
-                              (point) => DropdownMenuItem(
-                                value: point.id,
-                                child: Text(
-                                  point.ville,
-                                  overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          initialValue: _destinationId,
+                          decoration: const InputDecoration(
+                            labelText: 'Boutique destinataire',
+                            filled: true,
+                            fillColor: Couleurs.blanc,
+                            border: OutlineInputBorder(),
+                          ),
+                          items: widget.destinations
+                              .map(
+                                (point) => DropdownMenuItem(
+                                  value: point.id,
+                                  child: Text(
+                                    point.ville,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
                                 ),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: _envoi
-                            ? null
-                            : (value) => setState(() => _destinationId = value),
+                              )
+                              .toList(),
+                          onChanged: _envoi
+                              ? null
+                              : (value) {
+                                  setState(() => _destinationId = value);
+                                  _sauver();
+                                },
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: compact ? 10 : 16),
+                  Row(
+                    children: [
+                      _StatOperation(
+                        label: 'Unités scannées',
+                        valeur:
+                            '${_quantites.values.fold<int>(0, (a, b) => a + b)}',
+                      ),
+                      const SizedBox(width: 10),
+                      _StatOperation(
+                        label: 'Sous-produits',
+                        valeur: '${_quantites.length}',
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: compact ? 10 : 16),
+                  Expanded(
+                    child: TransfertScanPanel(
+                      height: null,
+                      libelles: widget.libelles,
+                      quantitesInitiales: _quantites,
+                      onChanged: (value) {
+                        setState(() => _quantites = value);
+                        _sauver();
+                      },
+                      actif: !_envoi,
+                    ),
+                  ),
+                ] else ...[
+                  if (_codesInconnus.isNotEmpty)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Couleurs.danger.withValues(alpha: .08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Codes inconnus — retire-les avant de valider :',
+                            style: TextStyle(
+                              color: Couleurs.danger,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            children: _codesInconnus
+                                .map(
+                                  (code) => InputChip(
+                                    label: Text(code),
+                                    onDeleted: () {
+                                      setState(() {
+                                        _codesInconnus.remove(code);
+                                        _quantites.remove(code);
+                                      });
+                                      _sauver();
+                                    },
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-                SizedBox(height: compact ? 10 : 16),
-                Row(
-                  children: [
-                    _StatOperation(
-                      label: 'Unités scannées',
-                      valeur:
-                          '${_quantites.values.fold<int>(0, (a, b) => a + b)}',
-                    ),
-                    const SizedBox(width: 10),
-                    _StatOperation(
-                      label: 'Sous-produits',
-                      valeur: '${_quantites.length}',
-                    ),
-                  ],
-                ),
-                SizedBox(height: compact ? 10 : 16),
-                Expanded(
-                  child: TransfertScanPanel(
-                    height: null,
-                    libelles: widget.libelles,
-                    quantitesInitiales: const {},
-                    onChanged: (value) => setState(() => _quantites = value),
-                    actif: !_envoi,
+                  _InfoOperation(
+                    titre: 'Trajet',
+                    valeur: '${widget.pointDepart}  →  $_destinationNom',
+                    icone: Icons.swap_horiz,
                   ),
-                ),
-              ] else ...[
-                _InfoOperation(
-                  titre: 'Trajet',
-                  valeur: '${widget.pointDepart}  →  $_destinationNom',
-                  icone: Icons.swap_horiz,
-                ),
-                SizedBox(height: compact ? 10 : 16),
-                Expanded(
-                  child: _TableVerification(
-                    codes: codes,
-                    libelles: widget.libelles,
-                    quantites: _quantites,
-                  ),
-                ),
-              ],
-              if (_erreur != null) ...[
-                const SizedBox(height: 8),
-                _ErreurOperation(message: _erreur!),
-              ],
-              SizedBox(height: compact ? 8 : 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(
-                    style: _styleSecondaire,
-                    onPressed: _envoi
-                        ? null
-                        : _etape == 0
-                        ? () => Navigator.of(context).maybePop()
-                        : () => setState(() => _etape = 0),
-                    child: Text(_etape == 0 ? 'Annuler' : 'Retour au scan'),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton.icon(
-                    style: _stylePrincipal,
-                    onPressed: _envoi
-                        ? null
-                        : _etape == 0
-                        ? (_quantites.isEmpty || _destinationId == null
-                              ? null
-                              : () => setState(() {
-                                  _etape = 1;
-                                  _erreur = null;
-                                }))
-                        : _valider,
-                    icon: _envoi
-                        ? const SizedBox.square(
-                            dimension: 17,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Couleurs.blanc,
-                            ),
-                          )
-                        : Icon(
-                            _etape == 0 ? Icons.arrow_forward : Icons.check,
-                            size: 18,
-                          ),
-                    label: Text(
-                      _envoi
-                          ? 'Validation…'
-                          : _etape == 0
-                          ? 'Continuer'
-                          : 'Valider le transfert',
+                  SizedBox(height: compact ? 10 : 16),
+                  Expanded(
+                    child: _TableVerification(
+                      codes: codes,
+                      libelles: widget.libelles,
+                      quantites: _quantites,
                     ),
                   ),
                 ],
-              ),
+                if (_erreur != null) ...[
+                  const SizedBox(height: 8),
+                  _ErreurOperation(message: _erreur!),
+                ],
+                SizedBox(height: compact ? 8 : 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    OutlinedButton(
+                      style: _styleSecondaire,
+                      onPressed: _envoi
+                          ? null
+                          : _etape == 0
+                          ? () => Navigator.of(context).maybePop()
+                          : () {
+                              setState(() => _etape = 0);
+                              _sauver();
+                            },
+                      child: Text(_etape == 0 ? 'Annuler' : 'Retour au scan'),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      style: _stylePrincipal,
+                      onPressed: _envoi
+                          ? null
+                          : _etape == 0
+                          ? (_quantites.isEmpty || _destinationId == null
+                                ? null
+                                : () {
+                                    setState(() {
+                                      _etape = 1;
+                                      _erreur = null;
+                                    });
+                                    _sauver();
+                                  })
+                          : _valider,
+                      icon: _envoi
+                          ? const SizedBox.square(
+                              dimension: 17,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Couleurs.blanc,
+                              ),
+                            )
+                          : Icon(
+                              _etape == 0 ? Icons.arrow_forward : Icons.check,
+                              size: 18,
+                            ),
+                      label: Text(
+                        _envoi
+                            ? 'Validation…'
+                            : _etape == 0
+                            ? 'Continuer'
+                            : 'Valider le transfert',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -260,12 +390,16 @@ class _TransfertCreationPageState extends State<TransfertCreationPage> {
 class TransfertReceptionPage extends StatefulWidget {
   final TransfertStock transfert;
   final Map<String, String> libelles;
+  final int utilisateurId;
+  final int pointVenteId;
   final ReceptionTransfertOperation onValider;
 
   const TransfertReceptionPage({
     super.key,
     required this.transfert,
     required this.libelles,
+    required this.utilisateurId,
+    required this.pointVenteId,
     required this.onValider,
   });
 
@@ -278,6 +412,53 @@ class _TransfertReceptionPageState extends State<TransfertReceptionPage> {
   Map<String, int> _quantites = {};
   bool _envoi = false;
   String? _erreur;
+  final OperationBrouillonRepository _brouillons =
+      OperationBrouillonRepository();
+
+  @override
+  void initState() {
+    super.initState();
+    _reprendre();
+  }
+
+  Future<void> _reprendre() async {
+    if (widget.utilisateurId <= 0 || widget.pointVenteId <= 0) return;
+    final draft = await _brouillons.obtenir(
+      type: 'transfert_reception',
+      utilisateurId: widget.utilisateurId,
+      pointVenteId: widget.pointVenteId,
+      reference: widget.transfert.id,
+    );
+    if (!mounted || draft == null) return;
+    final raw = draft.donnees['quantites'];
+    if (raw is Map) {
+      setState(
+        () => _quantites = raw.map(
+          (k, v) => MapEntry(k.toString(), int.tryParse(v.toString()) ?? 0),
+        ),
+      );
+      _etape = draft.donnees['etape'] == 1 ? 1 : 0;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Scan de réception repris : ${_quantites.values.fold<int>(0, (a, b) => a + b)} scan(s) retrouvé(s).',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _sauver() async {
+    if (widget.utilisateurId <= 0 || widget.pointVenteId <= 0) return;
+    await _brouillons.enregistrer(
+      id: widget.transfert.id,
+      type: 'transfert_reception',
+      utilisateurId: widget.utilisateurId,
+      pointVenteId: widget.pointVenteId,
+      reference: widget.transfert.id,
+      donnees: {'quantites': _quantites, 'etape': _etape},
+    );
+  }
 
   Future<void> _valider() async {
     if (_envoi) return;
@@ -287,6 +468,13 @@ class _TransfertReceptionPageState extends State<TransfertReceptionPage> {
     });
     try {
       final resultat = await widget.onValider(Map.of(_quantites));
+      if (!resultat.confirmationRequise)
+        await _brouillons.supprimer(
+          type: 'transfert_reception',
+          utilisateurId: widget.utilisateurId,
+          pointVenteId: widget.pointVenteId,
+          reference: widget.transfert.id,
+        );
       if (mounted) Navigator.of(context).pop(resultat);
     } catch (e, st) {
       unawaited(
@@ -309,6 +497,7 @@ class _TransfertReceptionPageState extends State<TransfertReceptionPage> {
       _etape = 0;
       _erreur = null;
     });
+    _sauver();
   }
 
   @override
@@ -375,8 +564,11 @@ class _TransfertReceptionPageState extends State<TransfertReceptionPage> {
                     height: null,
                     libelles: widget.libelles,
                     attendus: attendus,
-                    quantitesInitiales: const {},
-                    onChanged: (value) => setState(() => _quantites = value),
+                    quantitesInitiales: _quantites,
+                    onChanged: (value) {
+                      setState(() => _quantites = value);
+                      _sauver();
+                    },
                     actif: !_envoi,
                   ),
                 ),

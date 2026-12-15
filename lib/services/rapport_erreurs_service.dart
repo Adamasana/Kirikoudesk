@@ -7,13 +7,12 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'api/api_client.dart';
+
 /// Petite boîte d'envoi locale : les rapports restent sur disque jusqu'à ce
 /// que Django confirme leur réception.
 class RapportErreursService {
-  static const String _baseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://127.0.0.1:8000/api/desktop',
-  );
+  static const String _baseUrl = ApiClient.baseUrl;
   static bool _envoiEnCours = false;
 
   static Future<File> _fichier() async {

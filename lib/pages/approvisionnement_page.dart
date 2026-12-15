@@ -6,9 +6,11 @@ import '../models/approvisionnement.dart';
 import '../models/point_vente.dart';
 import '../models/session.dart';
 import '../repositories/point_vente_repository.dart';
+import '../repositories/operation_brouillon_repository.dart';
 import '../repositories/produit_repository.dart';
 import '../repositories/sous_produit_repository.dart';
 import '../services/approvisionnement_service.dart';
+import '../services/api/api_client.dart';
 import '../services/journal_erreurs.dart';
 import '../services/synchronisation/donnees_reference_service.dart';
 import '../theme/couleurs.dart';
@@ -151,6 +153,8 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
           boutique: point?.ville ?? session?.ville ?? 'Boutique',
           libelles: _libelles,
           requestId: _service.creerUuid(),
+          utilisateurId: session!.utilisateurId,
+          pointVenteId: pointId,
           onValider: (quantites, requestId) => _service.creer(
             requestId: requestId,
             quantitesParNumero: quantites,
@@ -374,6 +378,8 @@ class ApprovisionnementCreationPage extends StatefulWidget {
   final String boutique;
   final Map<String, String> libelles;
   final String requestId;
+  final int utilisateurId;
+  final int pointVenteId;
   final ValiderApprovisionnement onValider;
 
   const ApprovisionnementCreationPage({
@@ -381,6 +387,8 @@ class ApprovisionnementCreationPage extends StatefulWidget {
     required this.boutique,
     required this.libelles,
     required this.requestId,
+    required this.utilisateurId,
+    required this.pointVenteId,
     required this.onValider,
   });
 
@@ -395,6 +403,60 @@ class _ApprovisionnementCreationPageState
   Map<String, int> _quantites = {};
   bool _envoi = false;
   String? _erreur;
+  final OperationBrouillonRepository _brouillons =
+      OperationBrouillonRepository();
+  late String _requestId = widget.requestId;
+  bool _pret = false;
+  final Set<String> _codesInconnus = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _reprendreBrouillon();
+  }
+
+  Future<void> _reprendreBrouillon() async {
+    final brouillon = await _brouillons.obtenir(
+      type: 'approvisionnement',
+      utilisateurId: widget.utilisateurId,
+      pointVenteId: widget.pointVenteId,
+    );
+    if (!mounted) return;
+    if (brouillon != null) {
+      _requestId = brouillon.id;
+      final brut = brouillon.donnees['quantites'];
+      if (brut is Map)
+        _quantites = brut.map(
+          (k, v) => MapEntry(k.toString(), int.tryParse(v.toString()) ?? 0),
+        );
+      final inconnus = brouillon.donnees['inconnus'];
+      if (inconnus is List)
+        _codesInconnus.addAll(inconnus.map((e) => e.toString()));
+      _etape = brouillon.donnees['etape'] == 1 ? 1 : 0;
+    }
+    setState(() => _pret = true);
+    if (brouillon != null && _quantites.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Brouillon repris : ${_quantites.values.fold<int>(0, (a, b) => a + b)} scan(s) retrouvé(s).',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _sauver() => _brouillons.enregistrer(
+    id: _requestId,
+    type: 'approvisionnement',
+    utilisateurId: widget.utilisateurId,
+    pointVenteId: widget.pointVenteId,
+    donnees: {
+      'quantites': _quantites,
+      'etape': _etape,
+      'inconnus': _codesInconnus.toList(),
+    },
+  );
 
   Future<void> _valider() async {
     if (_envoi || _quantites.isEmpty) return;
@@ -403,9 +465,11 @@ class _ApprovisionnementCreationPageState
       _erreur = null;
     });
     try {
-      final resultat = await widget.onValider(
-        Map.of(_quantites),
-        widget.requestId,
+      final resultat = await widget.onValider(Map.of(_quantites), _requestId);
+      await _brouillons.supprimer(
+        type: 'approvisionnement',
+        utilisateurId: widget.utilisateurId,
+        pointVenteId: widget.pointVenteId,
       );
       if (mounted) Navigator.of(context).pop(resultat);
     } catch (e, st) {
@@ -415,7 +479,18 @@ class _ApprovisionnementCreationPageState
         erreur: e,
         stackTrace: st,
       );
-      if (mounted) setState(() => _erreur = e.toString());
+      if (e is ApiException && e.data is Map) {
+        final codes = (e.data as Map)['codes'];
+        if (codes is List)
+          _codesInconnus.addAll(codes.map((code) => code.toString()));
+      }
+      if (mounted)
+        setState(
+          () => _erreur = e is ApiException && e.statusCode == 400
+              ? 'Certains codes ne correspondent à aucun sous-produit. Retire-les ci-dessous puis valide à nouveau.'
+              : 'L’approvisionnement n’a pas été confirmé. Tes scans sont conservés ; vérifie la connexion puis réessaie.',
+        );
+      await _sauver();
     } finally {
       if (mounted) setState(() => _envoi = false);
     }
@@ -423,10 +498,10 @@ class _ApprovisionnementCreationPageState
 
   void _recommencerScan() {
     setState(() {
-      _quantites = {};
       _etape = 0;
       _erreur = null;
     });
+    _sauver();
   }
 
   @override
@@ -441,204 +516,260 @@ class _ApprovisionnementCreationPageState
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  IconButton(
-                    onPressed: _envoi
-                        ? null
-                        : () => Navigator.maybePop(context),
-                    tooltip: 'Retour',
-                    icon: const Icon(Icons.arrow_back),
+              if (!_pret)
+                const Expanded(
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else ...[
+                Row(
+                  children: [
+                    IconButton(
+                      onPressed: _envoi
+                          ? null
+                          : () => Navigator.maybePop(context),
+                      tooltip: 'Retour',
+                      icon: const Icon(Icons.arrow_back),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _etape == 0
+                                ? 'Nouvel approvisionnement'
+                                : 'Vérifier l’approvisionnement',
+                            style: const TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: Couleurs.texte,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            _etape == 0
+                                ? 'Scanne les sous-produits à ajouter au stock.'
+                                : 'Vérifie les codes et les quantités avant validation.',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Couleurs.muted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _EtapeApprovision(
+                      numero: 1,
+                      active: _etape == 0,
+                      titre: 'Scan',
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 8),
+                      child: Icon(Icons.chevron_right, color: Couleurs.muted),
+                    ),
+                    _EtapeApprovision(
+                      numero: 2,
+                      active: _etape == 1,
+                      titre: 'Vérification',
+                    ),
+                  ],
+                ),
+                SizedBox(height: compact ? 10 : 18),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 13,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _etape == 0
-                              ? 'Nouvel approvisionnement'
-                              : 'Vérifier l’approvisionnement',
+                  decoration: BoxDecoration(
+                    color: Couleurs.blanc,
+                    border: Border.all(color: Couleurs.bordure),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.store_outlined,
+                        color: Couleurs.primaire,
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Boutique concernée :',
+                        style: TextStyle(color: Couleurs.muted, fontSize: 12),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          widget.boutique,
                           style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
                             color: Couleurs.texte,
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _etape == 0
-                              ? 'Scanne les sous-produits à ajouter au stock.'
-                              : 'Vérifie les codes et les quantités avant validation.',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Couleurs.muted,
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: compact ? 10 : 14),
+                if (_etape == 0) ...[
+                  Row(
+                    children: [
+                      _StatApprovision(
+                        label: 'Unités scannées',
+                        value:
+                            '${_quantites.values.fold<int>(0, (a, b) => a + b)}',
+                      ),
+                      const SizedBox(width: 10),
+                      _StatApprovision(
+                        label: 'Sous-produits',
+                        value: '${_quantites.length}',
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: compact ? 10 : 14),
+                  Expanded(
+                    child: TransfertScanPanel(
+                      height: null,
+                      libelles: widget.libelles,
+                      quantitesInitiales: _quantites,
+                      onChanged: (value) {
+                        setState(() => _quantites = value);
+                        _sauver();
+                      },
+                      actif: !_envoi,
+                    ),
+                  ),
+                ] else ...[
+                  if (_codesInconnus.isNotEmpty)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(bottom: 10),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Couleurs.danger.withValues(alpha: .08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Codes inconnus — retire-les avant de valider :',
+                            style: TextStyle(
+                              color: Couleurs.danger,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        ),
+                          Wrap(
+                            spacing: 8,
+                            children: _codesInconnus
+                                .map(
+                                  (code) => InputChip(
+                                    label: Text(code),
+                                    onDeleted: () {
+                                      setState(() {
+                                        _codesInconnus.remove(code);
+                                        _quantites.remove(code);
+                                      });
+                                      _sauver();
+                                    },
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Couleurs.information.withValues(alpha: .08),
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                    child: const Text(
+                      'Les quantités seront ajoutées au stock de cette boutique après confirmation du serveur.',
+                      style: TextStyle(fontSize: 12, color: Couleurs.texte),
+                    ),
+                  ),
+                  SizedBox(height: compact ? 8 : 12),
+                  Expanded(
+                    child: _TableauApprovisionnement(
+                      lignes: [
+                        for (final code in codes)
+                          _LigneTableApprovisionnement(
+                            numero: code,
+                            libelle: widget.libelles[code] ?? 'Sous-produit',
+                            quantite: _quantites[code] ?? 0,
+                          ),
                       ],
                     ),
                   ),
-                  _EtapeApprovision(
-                    numero: 1,
-                    active: _etape == 0,
-                    titre: 'Scan',
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: Icon(Icons.chevron_right, color: Couleurs.muted),
-                  ),
-                  _EtapeApprovision(
-                    numero: 2,
-                    active: _etape == 1,
-                    titre: 'Vérification',
+                ],
+                if (_erreur != null) ...[
+                  const SizedBox(height: 8),
+                  _ErreurApprovisionnement(
+                    message: _erreur!,
+                    onRetry: () {},
+                    compact: true,
                   ),
                 ],
-              ),
-              SizedBox(height: compact ? 10 : 18),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 13,
-                ),
-                decoration: BoxDecoration(
-                  color: Couleurs.blanc,
-                  border: Border.all(color: Couleurs.bordure),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
+                SizedBox(height: compact ? 8 : 14),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    const Icon(Icons.store_outlined, color: Couleurs.primaire),
-                    const SizedBox(width: 10),
-                    const Text(
-                      'Boutique concernée :',
-                      style: TextStyle(color: Couleurs.muted, fontSize: 12),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
+                    OutlinedButton(
+                      style: _styleSecondaire,
+                      onPressed: _envoi
+                          ? null
+                          : _etape == 0
+                          ? () => Navigator.maybePop(context)
+                          : _recommencerScan,
                       child: Text(
-                        widget.boutique,
-                        style: const TextStyle(
-                          color: Couleurs.texte,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        _etape == 0 ? 'Annuler' : 'Reprendre le scan',
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton.icon(
+                      style: _stylePrincipal,
+                      onPressed: _envoi
+                          ? null
+                          : _etape == 0
+                          ? (_quantites.isEmpty
+                                ? null
+                                : () {
+                                    setState(() {
+                                      _etape = 1;
+                                      _erreur = null;
+                                    });
+                                    _sauver();
+                                  })
+                          : _valider,
+                      icon: _envoi
+                          ? const SizedBox.square(
+                              dimension: 17,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Couleurs.blanc,
+                              ),
+                            )
+                          : Icon(
+                              _etape == 0 ? Icons.arrow_forward : Icons.check,
+                              size: 18,
+                            ),
+                      label: Text(
+                        _envoi
+                            ? 'Validation…'
+                            : _etape == 0
+                            ? 'Continuer'
+                            : 'Valider et approvisionner',
                       ),
                     ),
                   ],
                 ),
-              ),
-              SizedBox(height: compact ? 10 : 14),
-              if (_etape == 0) ...[
-                Row(
-                  children: [
-                    _StatApprovision(
-                      label: 'Unités scannées',
-                      value:
-                          '${_quantites.values.fold<int>(0, (a, b) => a + b)}',
-                    ),
-                    const SizedBox(width: 10),
-                    _StatApprovision(
-                      label: 'Sous-produits',
-                      value: '${_quantites.length}',
-                    ),
-                  ],
-                ),
-                SizedBox(height: compact ? 10 : 14),
-                Expanded(
-                  child: TransfertScanPanel(
-                    height: null,
-                    libelles: widget.libelles,
-                    quantitesInitiales: const {},
-                    onChanged: (value) => setState(() => _quantites = value),
-                    actif: !_envoi,
-                  ),
-                ),
-              ] else ...[
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Couleurs.information.withValues(alpha: .08),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: const Text(
-                    'Les quantités seront ajoutées au stock de cette boutique après confirmation du serveur.',
-                    style: TextStyle(fontSize: 12, color: Couleurs.texte),
-                  ),
-                ),
-                SizedBox(height: compact ? 8 : 12),
-                Expanded(
-                  child: _TableauApprovisionnement(
-                    lignes: [
-                      for (final code in codes)
-                        _LigneTableApprovisionnement(
-                          numero: code,
-                          libelle: widget.libelles[code] ?? 'Sous-produit',
-                          quantite: _quantites[code] ?? 0,
-                        ),
-                    ],
-                  ),
-                ),
               ],
-              if (_erreur != null) ...[
-                const SizedBox(height: 8),
-                _ErreurApprovisionnement(
-                  message: _erreur!,
-                  onRetry: () {},
-                  compact: true,
-                ),
-              ],
-              SizedBox(height: compact ? 8 : 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(
-                    style: _styleSecondaire,
-                    onPressed: _envoi
-                        ? null
-                        : _etape == 0
-                        ? () => Navigator.maybePop(context)
-                        : _recommencerScan,
-                    child: Text(_etape == 0 ? 'Annuler' : 'Reprendre le scan'),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton.icon(
-                    style: _stylePrincipal,
-                    onPressed: _envoi
-                        ? null
-                        : _etape == 0
-                        ? (_quantites.isEmpty
-                              ? null
-                              : () => setState(() {
-                                  _etape = 1;
-                                  _erreur = null;
-                                }))
-                        : _valider,
-                    icon: _envoi
-                        ? const SizedBox.square(
-                            dimension: 17,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Couleurs.blanc,
-                            ),
-                          )
-                        : Icon(
-                            _etape == 0 ? Icons.arrow_forward : Icons.check,
-                            size: 18,
-                          ),
-                    label: Text(
-                      _envoi
-                          ? 'Validation…'
-                          : _etape == 0
-                          ? 'Continuer'
-                          : 'Valider et approvisionner',
-                    ),
-                  ),
-                ],
-              ),
             ],
           ),
         ),

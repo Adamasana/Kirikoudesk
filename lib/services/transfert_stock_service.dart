@@ -75,6 +75,11 @@ class TransfertStockService {
     return _extraireTransfert(response);
   }
 
+  Future<TransfertStock> annuler(String id) async {
+    final response = await _api.post('/transferts/$id/annuler/');
+    return _extraireTransfert(response);
+  }
+
   String creerUuid() {
     final random = Random.secure();
     final octets = List<int>.generate(16, (_) => random.nextInt(256));

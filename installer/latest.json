@@ -1,0 +1,7 @@
+{
+    "version":  "1.0.6",
+    "build_number":  7,
+    "file_name":  "KirikouBF-Setup-1.0.6.exe",
+    "sha256":  "5abad3fd4a647205143c2f38676032795af77711d9451faad22a2faeb54a7ed8",
+    "release_notes":  "Correction de l’adresse du serveur. Annulation des transferts avec remise du stock. Amélioration des scans."
+}

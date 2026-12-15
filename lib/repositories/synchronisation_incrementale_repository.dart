@@ -62,12 +62,15 @@ class SynchronisationIncrementaleRepository {
         // d'anciennes importations incomplètes (MAX(id) les ignorerait).
         const dernierProduitId = 0;
         const dernierSousProduitId = 0;
+        final dernierStockId =
+            (configuration['dernier_stock_id'] as num?)?.toInt() ?? 0;
 
         await txn.update(
           DatabaseTables.synchronisationIncrementale,
           {
             'dernier_produit_id': dernierProduitId,
             'dernier_sous_produit_id': dernierSousProduitId,
+            'dernier_stock_id': dernierStockId,
             'date_derniere_synchronisation': DateTime.now().toIso8601String(),
           },
           where: 'id = ?',
@@ -77,6 +80,7 @@ class SynchronisationIncrementaleRepository {
         return {
           'dernier_produit_id': dernierProduitId,
           'dernier_sous_produit_id': dernierSousProduitId,
+          'dernier_stock_id': dernierStockId,
         };
       }
 
@@ -89,6 +93,7 @@ class SynchronisationIncrementaleRepository {
             .toInt(),
         'dernier_sous_produit_id':
             (configuration['dernier_sous_produit_id'] as num).toInt(),
+        'dernier_stock_id': (configuration['dernier_stock_id'] as num).toInt(),
       };
     });
   }
@@ -120,6 +125,7 @@ class SynchronisationIncrementaleRepository {
           .toInt(),
       'dernier_sous_produit_id':
           (configuration['dernier_sous_produit_id'] as num).toInt(),
+      'dernier_stock_id': (configuration['dernier_stock_id'] as num).toInt(),
     };
   }
 
@@ -166,7 +172,12 @@ class SynchronisationIncrementaleRepository {
         );
       }
     }
-    if (erreurs > 0) return;
+    if (erreurs > 0) {
+      throw StateError(
+        '$erreurs produit(s) n’ont pas été enregistrés. '
+        'Le curseur est conservé pour permettre une nouvelle tentative.',
+      );
+    }
 
     await db.transaction((txn) async {
       // --------------------------------------------------------
@@ -220,6 +231,7 @@ class SynchronisationIncrementaleRepository {
     required List<dynamic> sousProduits,
     required List<dynamic> stocks,
     required int dernierId,
+    required int dernierStockId,
   }) async {
     final db = await _db;
 
@@ -285,7 +297,12 @@ class SynchronisationIncrementaleRepository {
         );
       }
     }
-    if (erreurs > 0) return;
+    if (erreurs > 0) {
+      throw StateError(
+        '$erreurs sous-produit(s) ou stock(s) n’ont pas été enregistrés. '
+        'Le curseur est conservé pour permettre une nouvelle tentative.',
+      );
+    }
 
     await db.transaction((txn) async {
       // --------------------------------------------------------
@@ -311,10 +328,27 @@ class SynchronisationIncrementaleRepository {
           ? dernierId
           : curseurActuel;
 
+      final stockRows = await txn.query(
+        DatabaseTables.synchronisationIncrementale,
+        columns: ['dernier_stock_id'],
+        where: 'id = ?',
+        whereArgs: [1],
+        limit: 1,
+      );
+      if (stockRows.isEmpty) {
+        throw StateError('Configuration du curseur de stock introuvable.');
+      }
+      final stockCurseurActuel = (stockRows.first['dernier_stock_id'] as num)
+          .toInt();
+      final nouveauStockCurseur = dernierStockId > stockCurseurActuel
+          ? dernierStockId
+          : stockCurseurActuel;
+
       await txn.update(
         DatabaseTables.synchronisationIncrementale,
         {
           'dernier_sous_produit_id': nouveauCurseur,
+          'dernier_stock_id': nouveauStockCurseur,
           'date_derniere_synchronisation': DateTime.now().toIso8601String(),
         },
         where: 'id = ?',
@@ -328,14 +362,6 @@ class SynchronisationIncrementaleRepository {
     required SousProduit sousProduit,
     required List<dynamic> stocksRecus,
   }) async {
-    final existantMemeId = await txn.query(
-      DatabaseTables.sousProduit,
-      columns: ['id'],
-      where: 'id = ?',
-      whereArgs: [sousProduit.id],
-      limit: 1,
-    );
-
     {
       final criteres = <String>['identifiant = ?'];
       final arguments = <Object?>[sousProduit.id, sousProduit.identifiant];

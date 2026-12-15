@@ -175,6 +175,26 @@ class CaissePageState extends State<CaissePage> {
     await _chargerDonnees(rechargerCatalogue: true);
   }
 
+  Future<void> actualiserCatalogue() async {
+    try {
+      final produits = await _produitRepository.obtenirTous();
+      final sousProduits = await _sousProduitRepository.obtenirTous();
+      if (!mounted) return;
+      setState(() {
+        _produits = produits;
+        _sousProduits = sousProduits;
+        _catalogueCharge = true;
+      });
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'actualisation_catalogue_caisse',
+        service: 'catalogue local après synchronisation partielle',
+        erreur: e,
+        stackTrace: st,
+      );
+    }
+  }
+
   // ============================================================
   // SCANNER USB
   // ============================================================

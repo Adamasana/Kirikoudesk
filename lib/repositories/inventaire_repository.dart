@@ -1,4 +1,3 @@
-
 import 'package:sqflite/sqflite.dart';
 
 import '../core/database/database_helper.dart';
@@ -122,9 +121,7 @@ class InventaireRepository {
       }
 
       if (sessions.first['statut'] != 'en_cours') {
-        throw StateError(
-          'Cette session ne peut plus recevoir de scans.',
-        );
+        throw StateError('Cette session ne peut plus recevoir de scans.');
       }
 
       await _ajouterScanDansTransaction(
@@ -147,9 +144,7 @@ class InventaireRepository {
     final db = await _db;
 
     if (scans.isEmpty) {
-      throw FormatException(
-        'Le fichier ne contient aucun scan.',
-      );
+      throw FormatException('Le fichier ne contient aucun scan.');
     }
 
     return db.transaction((txn) async {
@@ -181,31 +176,124 @@ class InventaireRepository {
         ).toMap(),
       );
 
-      // Chaque quantité est développée en scans individuels.
-      for (final element in scans) {
-        final code = element['code'];
-        final quantite = element['quantite'];
-
-        if (code is! String ||
-            code.trim().isEmpty ||
-            quantite is! int ||
-            quantite <= 0) {
-          throw FormatException(
-            'Une ligne du fichier JSON est invalide.',
-          );
-        }
-
-        for (int i = 0; i < quantite; i++) {
-          await _ajouterScanDansTransaction(
-            txn,
-            inventaireId: inventaireId,
-            code: code.trim(),
-          );
-        }
-      }
+      await _ajouterScansImportesDansTransaction(
+        txn,
+        inventaireId: inventaireId,
+        scans: scans,
+      );
 
       return inventaireId;
     });
+  }
+
+  /// Ajoute les quantités d'un ou plusieurs fichiers à une session existante.
+  Future<void> ajouterScansImportes({
+    required int inventaireId,
+    required List<Map<String, dynamic>> scans,
+  }) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      final sessions = await txn.query(
+        DatabaseTables.inventaire,
+        columns: ['id', 'statut'],
+        where: 'id = ?',
+        whereArgs: [inventaireId],
+        limit: 1,
+      );
+      if (sessions.isEmpty || sessions.first['statut'] != 'en_cours') {
+        throw StateError('La session d’inventaire n’est plus modifiable.');
+      }
+      await _ajouterScansImportesDansTransaction(
+        txn,
+        inventaireId: inventaireId,
+        scans: scans,
+      );
+    });
+  }
+
+  Future<void> _ajouterScansImportesDansTransaction(
+    Transaction txn, {
+    required int inventaireId,
+    required List<Map<String, dynamic>> scans,
+  }) async {
+    final quantites = <String, int>{};
+    for (final element in scans) {
+      final code = element['code'];
+      final quantite = element['quantite'];
+      if (code is! String ||
+          code.trim().isEmpty ||
+          quantite is! int ||
+          quantite <= 0) {
+        throw const FormatException('Une ligne du fichier JSON est invalide.');
+      }
+      final codeNettoye = code.trim();
+      quantites.update(
+        codeNettoye,
+        (ancienne) => ancienne + quantite,
+        ifAbsent: () => quantite,
+      );
+    }
+    if (quantites.isEmpty) {
+      throw const FormatException('Aucun scan à importer.');
+    }
+
+    final existantes = await txn.query(
+      DatabaseTables.ligneInventaire,
+      columns: ['id', 'code'],
+      where: 'inventaire_id = ?',
+      whereArgs: [inventaireId],
+    );
+    final idsParCode = <String, int>{
+      for (final ligne in existantes)
+        ligne['code'] as String: ligne['id'] as int,
+    };
+    final batchLignes = txn.batch();
+    final indexInsertionParCode = <String, int>{};
+    var nombreOperationsLignes = 0;
+
+    for (final entry in quantites.entries) {
+      final ligneId = idsParCode[entry.key];
+      if (ligneId != null) {
+        batchLignes.rawUpdate(
+          'UPDATE ${DatabaseTables.ligneInventaire} '
+          'SET quantite = quantite + ? WHERE id = ?',
+          [entry.value, ligneId],
+        );
+      } else {
+        indexInsertionParCode[entry.key] = nombreOperationsLignes;
+        batchLignes.insert(
+          DatabaseTables.ligneInventaire,
+          LigneInventaire(
+            inventaireId: inventaireId,
+            code: entry.key,
+            quantite: entry.value,
+          ).toMap()..remove('id'),
+        );
+      }
+      nombreOperationsLignes++;
+    }
+
+    final resultatsLignes = await batchLignes.commit(noResult: false);
+    for (final entry in indexInsertionParCode.entries) {
+      final id = resultatsLignes[entry.value];
+      if (id is! int) {
+        throw StateError('Impossible de récupérer une ligne importée.');
+      }
+      idsParCode[entry.key] = id;
+    }
+
+    final maintenant = DateTime.now().toIso8601String();
+    final batchScans = txn.batch();
+    for (final entry in quantites.entries) {
+      final ligneId = idsParCode[entry.key]!;
+      for (var index = 0; index < entry.value; index++) {
+        batchScans.insert(DatabaseTables.scanInventaire, {
+          'ligne_inventaire_id': ligneId,
+          'date_scan': maintenant,
+        });
+      }
+    }
+    await batchScans.commit(noResult: true);
   }
 
   // ============================================================
@@ -261,9 +349,7 @@ class InventaireRepository {
   // RÉCUPÉRER LES LIGNES REGROUPÉES
   // ============================================================
 
-  Future<List<LigneInventaire>> obtenirLignes(
-    int inventaireId,
-  ) async {
+  Future<List<LigneInventaire>> obtenirLignes(int inventaireId) async {
     final db = await _db;
 
     final resultats = await db.query(
@@ -273,18 +359,14 @@ class InventaireRepository {
       orderBy: 'id DESC',
     );
 
-    return resultats
-        .map((map) => LigneInventaire.fromMap(map))
-        .toList();
+    return resultats.map((map) => LigneInventaire.fromMap(map)).toList();
   }
 
   // ============================================================
   // RÉCUPÉRER TOUS LES SCANS INDIVIDUELS
   // ============================================================
 
-  Future<List<Map<String, dynamic>>> obtenirScans(
-    int inventaireId,
-  ) async {
+  Future<List<Map<String, dynamic>>> obtenirScans(int inventaireId) async {
     final db = await _db;
 
     return db.rawQuery(
@@ -321,8 +403,7 @@ class InventaireRepository {
 
       if (scans.isEmpty) return;
 
-      final ligneId =
-          scans.first['ligne_inventaire_id'] as int;
+      final ligneId = scans.first['ligne_inventaire_id'] as int;
 
       final sessions = await txn.rawQuery(
         '''
@@ -335,11 +416,8 @@ class InventaireRepository {
         [ligneId],
       );
 
-      if (sessions.isEmpty ||
-          sessions.first['statut'] != 'en_cours') {
-        throw StateError(
-          'Ce scan ne peut plus être supprimé.',
-        );
+      if (sessions.isEmpty || sessions.first['statut'] != 'en_cours') {
+        throw StateError('Ce scan ne peut plus être supprimé.');
       }
 
       await txn.delete(
@@ -361,6 +439,33 @@ class InventaireRepository {
         DatabaseTables.ligneInventaire,
         where: 'id = ? AND quantite <= 0',
         whereArgs: [ligneId],
+      );
+    });
+  }
+
+  /// Retire d'un coup tous les scans d'un code signalé comme inconnu.
+  Future<void> supprimerScansParCode({
+    required int inventaireId,
+    required String code,
+  }) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      final sessions = await txn.query(
+        DatabaseTables.inventaire,
+        columns: ['statut'],
+        where: 'id = ?',
+        whereArgs: [inventaireId],
+        limit: 1,
+      );
+      if (sessions.isEmpty || sessions.first['statut'] != 'en_cours') {
+        throw StateError(
+          'Cette session d’inventaire ne peut plus être modifiée.',
+        );
+      }
+      await txn.delete(
+        DatabaseTables.ligneInventaire,
+        where: 'inventaire_id = ? AND code = ?',
+        whereArgs: [inventaireId, code],
       );
     });
   }
@@ -407,13 +512,10 @@ class InventaireRepository {
       }
 
       if (sessions.first['statut'] != 'en_cours') {
-        throw StateError(
-          'Cette session ne peut pas être annulée.',
-        );
+        throw StateError('Cette session ne peut pas être annulée.');
       }
 
-      final pointVenteId =
-          sessions.first['point_vente_id'] as int;
+      final pointVenteId = sessions.first['point_vente_id'] as int;
 
       await txn.delete(
         DatabaseTables.inventaire,
@@ -429,9 +531,7 @@ class InventaireRepository {
       );
 
       if (sessionsRestantes.isNotEmpty) {
-        throw StateError(
-          'La suppression de l’inventaire n’a pas abouti.',
-        );
+        throw StateError('La suppression de l’inventaire n’a pas abouti.');
       }
     });
   }
@@ -451,9 +551,7 @@ class InventaireRepository {
     );
 
     if (nombreModifications != 1) {
-      throw StateError(
-        'Impossible de clôturer cet inventaire local.',
-      );
+      throw StateError('Impossible de clôturer cet inventaire local.');
     }
   }
 }

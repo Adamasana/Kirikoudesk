@@ -11,10 +11,10 @@ class ProduitPage extends StatefulWidget {
   const ProduitPage({super.key, this.onSynchronisationIncrementale});
 
   @override
-  State<ProduitPage> createState() => _ProduitPageState();
+  State<ProduitPage> createState() => ProduitPageState();
 }
 
-class _ProduitPageState extends State<ProduitPage> {
+class ProduitPageState extends State<ProduitPage> {
   static const Color primaire = Color(0xFF0D2666);
   static const Color textePrincipal = Color(0xFF1D1D1F);
   static const Color muet = Color(0xFF6E6E73);
@@ -57,9 +57,9 @@ class _ProduitPageState extends State<ProduitPage> {
   // CHARGER LES PRODUITS LOCAUX
   // ============================================================
 
-  Future<void> _chargerProduits() async {
+  Future<void> _chargerProduits({bool afficherChargement = true}) async {
     try {
-      if (mounted) {
+      if (mounted && afficherChargement) {
         setState(() {
           _chargement = true;
           _erreur = null;
@@ -89,6 +89,8 @@ class _ProduitPageState extends State<ProduitPage> {
       });
     }
   }
+
+  Future<void> actualiser() => _chargerProduits(afficherChargement: false);
 
   // ============================================================
   // SYNCHRONISATION INCREMENTALE

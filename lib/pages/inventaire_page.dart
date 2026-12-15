@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models/session.dart';
+import 'inventaire_verification_page.dart';
 import '../services/inventaire/inventaire_service.dart';
 import '../services/inventaire/scanner_usb_controller.dart';
 import '../services/journal_erreurs.dart';
@@ -167,6 +168,15 @@ class _InventairePageState extends State<InventairePage> {
         await _actualiserScans();
 
         if (!mounted) return;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Inventaire repris : $_totalScans scan(s) retrouvé(s).',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
 
         if (widget.estVisible) {
           _activerScanner();
@@ -564,9 +574,9 @@ class _InventairePageState extends State<InventairePage> {
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Après confirmation, les données seront envoyées au '
-                    'serveur et traitées. Cette opération ne pourra plus '
-                    'être annulée depuis cet écran.',
+                    'Un écran de vérification va présenter tous les '
+                    'sous-produits et leurs quantités. L’envoi à Django '
+                    'se fera depuis cet écran après votre dernière validation.',
                     style: TextStyle(
                       fontFamily: 'Inter',
                       fontSize: 12,
@@ -619,9 +629,8 @@ class _InventairePageState extends State<InventairePage> {
   // VALIDER L'INVENTAIRE AUPRÈS DE DJANGO
   // ============================================================
 
-  Future<void> _validerInventaire() async {
+  Future<void> _ouvrirVerification() async {
     final inventaireId = _inventaireId;
-    final pointVenteId = _pointVenteId;
 
     if (_validationEnCours ||
         _enregistrement ||
@@ -629,32 +638,60 @@ class _InventairePageState extends State<InventairePage> {
         _annulationEnCours ||
         _operationFichierEnCours ||
         inventaireId == null ||
-        pointVenteId == null ||
         _scans.isEmpty) {
       return;
     }
 
     final typeInventaire = await _confirmerValidation();
-
     if (!mounted || typeInventaire == null) return;
+    final lignes = await _service.obtenirLignes(inventaireId);
+    final session = await Session.fromPreferences();
+    if (!mounted || _inventaireId != inventaireId) return;
+    _desactiverScanner();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => InventaireVerificationPage(
+          boutique: session?.ville ?? 'Point de vente #${_pointVenteId ?? ''}',
+          typeInventaireInitial: typeInventaire,
+          lignes: [
+            for (final ligne in lignes)
+              {'code': ligne.code, 'quantite': ligne.quantite},
+          ],
+          onValider: _validerInventaire,
+          onSupprimerCode: (code) async {
+            await _service.supprimerScansParCode(
+              inventaireId: inventaireId,
+              code: code,
+            );
+            await _actualiserScans();
+          },
+          onExporter: _exporterJson,
+        ),
+      ),
+    );
+    if (mounted && _inventaireId != null && widget.estVisible) {
+      _activerScanner();
+    }
+  }
 
+  Future<void> _validerInventaire(String typeInventaire) async {
+    final inventaireId = _inventaireId;
+    final pointVenteId = _pointVenteId;
     if (_validationEnCours ||
         _enregistrement ||
         _suppressionEnCours ||
         _annulationEnCours ||
-        _operationFichierEnCours ||
-        _inventaireId != inventaireId ||
+        inventaireId == null ||
+        pointVenteId == null ||
         _scans.isEmpty) {
-      return;
+      throw StateError('La session d’inventaire n’est plus disponible.');
     }
 
     setState(() {
       _validationEnCours = true;
       _erreur = null;
     });
-
     _desactiverScanner();
-
     try {
       await _service.validerInventaire(
         inventaireId: inventaireId,
@@ -670,27 +707,21 @@ class _InventairePageState extends State<InventairePage> {
         _totalScans = 0;
         _enregistrement = false;
       });
-
       _afficherMessage('Inventaire validé avec succès auprès de Django.');
-    } catch (e) {
-      if (!mounted) return;
-
-      _afficherMessage(
-        'Échec de la validation : $e\n'
-        'Les scans ont été conservés. Vous pouvez réessayer.',
-        erreur: true,
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'validation_inventaire',
+        service: 'envoi inventaire vers Django',
+        erreur: e,
+        stackTrace: st,
+        contexte: {'point_vente_id': pointVenteId, 'nombre_scans': _totalScans},
       );
-
-      await _rechargerSessionExistante();
+      rethrow;
     } finally {
       if (mounted) {
         setState(() {
           _validationEnCours = false;
         });
-
-        if (_inventaireId != null && widget.estVisible) {
-          _activerScanner();
-        }
       }
     }
   }
@@ -700,85 +731,77 @@ class _InventairePageState extends State<InventairePage> {
   // ============================================================
 
   Future<void> _importerJson() async {
-    if (_inventaireId != null ||
-        _operationFichierEnCours ||
-        _pointVenteId == null) {
-      return;
-    }
-
+    if (_operationFichierEnCours || _pointVenteId == null) return;
+    final inventaireIdExistant = _inventaireId;
     setState(() {
       _operationFichierEnCours = true;
       _erreur = null;
     });
-
+    _desactiverScanner();
     try {
       final resultat = await FilePicker.pickFiles(
-        dialogTitle: 'Sélectionner un inventaire JSON',
+        dialogTitle: 'Sélectionner un ou plusieurs fichiers d’inventaire',
         type: FileType.custom,
         allowedExtensions: ['json'],
+        allowMultiple: true,
         withData: true,
       );
-
       if (!mounted) return;
-
       if (resultat == null || resultat.files.isEmpty) {
         return;
       }
 
-      final fichier = resultat.files.single;
-      final bytes = fichier.bytes;
-
-      if (bytes == null || bytes.isEmpty) {
-        throw FormatException('Impossible de lire le fichier sélectionné.');
-      }
-
-      final contenu = utf8.decode(bytes);
-      final donnees = jsonDecode(contenu);
-
-      if (donnees is! Map<String, dynamic>) {
-        throw FormatException('Le contenu du fichier JSON est invalide.');
-      }
-
-      if (donnees['format'] != InventaireService.formatJson) {
-        throw FormatException(
-          'Ce fichier ne correspond pas au format '
-          'd’inventaire KirikouBF.',
-        );
-      }
-
-      if (donnees['version'] != InventaireService.versionJson) {
-        throw FormatException(
-          'La version de ce fichier JSON n’est pas prise en charge.',
-        );
-      }
-
-      final scansJson = donnees['scans'];
-
-      if (scansJson is! List || scansJson.isEmpty) {
-        throw FormatException('Le fichier ne contient aucun scan.');
-      }
-
-      for (final element in scansJson) {
-        if (element is! Map) {
-          throw FormatException('Une ligne du fichier JSON est invalide.');
+      final quantitesParCode = <String, int>{};
+      var nombreUnites = 0;
+      for (final fichier in resultat.files) {
+        final bytes = fichier.bytes;
+        if (bytes == null || bytes.isEmpty) {
+          throw FormatException('Impossible de lire ${fichier.name}.');
         }
-
-        final code = element['code'];
-        final quantite = element['quantite'];
-
-        if (code is! String || code.trim().isEmpty) {
+        final contenu = utf8.decode(bytes);
+        final donnees = jsonDecode(contenu);
+        if (donnees is! Map<String, dynamic> ||
+            donnees['format'] != InventaireService.formatJson ||
+            donnees['version'] != InventaireService.versionJson) {
           throw FormatException(
-            'Un code du fichier JSON est vide ou invalide.',
+            'Le fichier "${fichier.name}" n’est pas un export '
+            'd’inventaire KirikouBF pris en charge.',
           );
         }
-
-        if (quantite is! int || quantite <= 0) {
-          throw FormatException('La quantité du code "$code" est invalide.');
+        final scansJson = donnees['scans'];
+        if (scansJson is! List || scansJson.isEmpty) {
+          throw FormatException(
+            'Le fichier "${fichier.name}" ne contient aucun scan.',
+          );
+        }
+        for (final element in scansJson) {
+          if (element is! Map) {
+            throw FormatException(
+              'Une ligne de "${fichier.name}" est invalide.',
+            );
+          }
+          final code = element['code'];
+          final quantite = element['quantite'];
+          if (code is! String || code.trim().isEmpty) {
+            throw FormatException('Un code de "${fichier.name}" est invalide.');
+          }
+          if (quantite is! int || quantite <= 0) {
+            throw FormatException('La quantité du code "$code" est invalide.');
+          }
+          final codeNettoye = code.trim();
+          quantitesParCode.update(
+            codeNettoye,
+            (ancienne) => ancienne + quantite,
+            ifAbsent: () => quantite,
+          );
+          nombreUnites += quantite;
         }
       }
+      final scansImportes = quantitesParCode.entries
+          .map((entry) => {'code': entry.key, 'quantite': entry.value})
+          .toList();
 
       if (!mounted) return;
-
       final confirmer = await showDialog<bool>(
         context: context,
         builder: (dialogContext) {
@@ -788,11 +811,11 @@ class _InventairePageState extends State<InventairePage> {
             ),
             title: const Text('Importer cet inventaire ?'),
             content: Text(
-              'Le fichier "${fichier.name}" contient '
-              '${scansJson.length} ligne(s) de codes regroupés.\n\n'
-              'Les quantités seront transformées en scans '
-              'individuels et affichées dans l’inventaire.\n\n'
-              'Continuer ?',
+              '${resultat.files.length} fichier(s) sélectionné(s), '
+              '${scansImportes.length} sous-produit(s) distinct(s) et '
+              '$nombreUnites unité(s) au total.\n\n'
+              '${inventaireIdExistant == null ? 'Un nouvel inventaire sera créé.' : 'Les quantités seront ajoutées aux scans déjà enregistrés.'}\n\n'
+              'Les fichiers sélectionnés seront ajoutés à l’inventaire de cette session. Continuer ?',
             ),
             actions: [
               OutlinedButton(
@@ -812,40 +835,46 @@ class _InventairePageState extends State<InventairePage> {
 
       if (!mounted || confirmer != true) return;
 
-      final id = await _service.importerInventaire(
-        pointVenteId: _pointVenteId!,
-        utilisateurId: _utilisateurId,
-        scansJson: scansJson,
-      );
+      final id =
+          inventaireIdExistant ??
+          await _service.importerInventaire(
+            pointVenteId: _pointVenteId!,
+            utilisateurId: _utilisateurId,
+            scansJson: scansImportes,
+          );
+      if (inventaireIdExistant != null) {
+        await _service.ajouterScansImportes(
+          inventaireId: inventaireIdExistant,
+          scansJson: scansImportes,
+        );
+      }
 
       if (!mounted) return;
-
       setState(() {
         _inventaireId = id;
       });
-
       await _actualiserScans();
-
       if (!mounted) return;
-
-      if (widget.estVisible) {
-        _activerScanner();
-      }
-
       _afficherMessage(
-        'Inventaire importé avec succès : $_totalScans scan(s).',
+        '${resultat.files.length} fichier(s) assemblé(s) : '
+        '$_totalScans scan(s) au total.',
       );
-    } catch (e) {
+    } catch (e, st) {
       if (!mounted) return;
-
+      await JournalErreurs.enregistrer(
+        type: 'import_inventaire',
+        service: 'assemblage de fichiers JSON',
+        erreur: e,
+        stackTrace: st,
+        contexte: {'point_vente_id': _pointVenteId},
+      );
       _afficherMessage('Erreur lors de l’importation : $e', erreur: true);
-
-      await _rechargerSessionExistante();
     } finally {
       if (mounted) {
         setState(() {
           _operationFichierEnCours = false;
         });
+        if (_inventaireId != null && widget.estVisible) _activerScanner();
       }
     }
   }
@@ -1189,7 +1218,7 @@ class _InventairePageState extends State<InventairePage> {
                   onPressed: _operationFichierEnCours ? null : _importerJson,
                   icon: const Icon(Icons.upload_file, size: 19),
                   label: const Text(
-                    'Importer un fichier JSON',
+                    'Importer un ou plusieurs fichiers JSON',
                     style: TextStyle(
                       fontFamily: 'Inter',
                       fontWeight: FontWeight.w600,
@@ -1315,6 +1344,18 @@ class _InventairePageState extends State<InventairePage> {
                     _annulationEnCours ||
                     _validationEnCours
                 ? null
+                : _importerJson,
+            icon: const Icon(Icons.upload_file, size: 17),
+            label: const Text('Importer JSON'),
+            style: OutlinedButton.styleFrom(shape: _formeBouton),
+          ),
+          const SizedBox(width: 8),
+          OutlinedButton.icon(
+            onPressed:
+                _operationFichierEnCours ||
+                    _annulationEnCours ||
+                    _validationEnCours
+                ? null
                 : _exporterJson,
             icon: const Icon(Icons.download, size: 17),
             label: const Text('Exporter JSON'),
@@ -1330,7 +1371,7 @@ class _InventairePageState extends State<InventairePage> {
                     _operationFichierEnCours ||
                     _scans.isEmpty
                 ? null
-                : _validerInventaire,
+                : _ouvrirVerification,
             icon: _validationEnCours
                 ? const SizedBox(
                     width: 16,

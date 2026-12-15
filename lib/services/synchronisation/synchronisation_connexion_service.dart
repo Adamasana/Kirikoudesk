@@ -1,9 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-
-import 'package:http/http.dart' as http;
-
 import '../../core/database/database_helper.dart';
 import '../../core/database/database_tables.dart';
 import '../../models/commande.dart';
@@ -43,9 +39,38 @@ class SynchronisationConnexionService {
     var commandesEnvoyees = 0;
     var commandesSignalees = 0;
     try {
-      await _references.synchroniserPointsDeVente();
-      await _references.synchroniserEquipes();
+      // Sur un poste partagé, ne jamais envoyer sous le compte courant une
+      // commande créée par un autre utilisateur Windows/Django.
+      final sessionCourante = await Session.fromPreferences();
+      final commandesLocales = await _commandes
+          .obtenirEnAttenteSynchronisation();
+      for (final commande in commandesLocales) {
+        if (commande.encaissePar == sessionCourante?.utilisateurId) continue;
+        try {
+          await _signalerEtSupprimerCommande(
+            commande,
+            StateError('Commande locale d’un autre compte utilisateur.'),
+            typeRapport: 'commande_autre_compte_non_synchronisee',
+          );
+          commandesSignalees++;
+        } catch (erreur, pile) {
+          await JournalErreurs.enregistrer(
+            type: 'commande_autre_compte',
+            service: 'signalement avant changement de compte',
+            erreur: erreur,
+            stackTrace: pile,
+            contexte: {'commande_locale': commande.idLocal},
+          );
+          if (commande.id != null) {
+            await _commandes.supprimerCommandeNonSynchroniseeDernierRecours(
+              commande.id!,
+            );
+          }
+        }
+      }
       try {
+        await _references.synchroniserPointsDeVente();
+        await _references.synchroniserEquipes();
         final compte = await _references.synchroniserCatalogue();
         final message =
             'Catalogue synchronisé à la connexion : '
@@ -55,16 +80,9 @@ class SynchronisationConnexionService {
         await _envoyerResume(message);
         return message;
       } catch (erreur, pile) {
-        if (_estErreurDeConnexion(erreur) || erreur is ApiException) {
-          throw SynchronisationConnexionException(
-            'Catalogue non synchronisé. Vérifie ta connexion Internet puis reconnecte-toi. '
-            'Aucune commande n’a été supprimée.',
-            cause: erreur,
-          );
-        }
         await JournalErreurs.enregistrer(
           type: 'catalogue_initial',
-          service: 'synchronisation après connexion',
+          service: 'premier essai catalogue; lancement du secours',
           erreur: erreur,
           stackTrace: pile,
         );
@@ -76,24 +94,30 @@ class SynchronisationConnexionService {
           await _syncCommandes.synchroniserCommande(commande);
           commandesEnvoyees++;
         } catch (erreur) {
-          final apiErreur = _apiErreur(erreur);
-          final refusMetier =
-              apiErreur == null ||
-              const {400, 409, 422}.contains(apiErreur.statusCode);
-          if (_estErreurDeConnexion(erreur) || !refusMetier) {
-            throw SynchronisationConnexionException(
-              'Le serveur n’a pas confirmé un refus définitif de la commande '
-              '${commande.idLocal}. Reconnecte-toi ou réessaie; '
-              'la commande est conservée localement.',
-              cause: erreur,
+          try {
+            await _signalerEtSupprimerCommande(commande, erreur);
+            commandesSignalees++;
+          } catch (erreurTelegram, pileTelegram) {
+            await JournalErreurs.enregistrer(
+              type: 'commande_non_synchronisee',
+              service: 'Telegram avant purge de secours',
+              erreur: erreurTelegram,
+              stackTrace: pileTelegram,
+              contexte: {'commande_locale': commande.idLocal},
             );
           }
-          await _signalerEtSupprimerCommande(commande, erreur);
-          commandesSignalees++;
         }
       }
 
+      // Dernier recours explicitement autorisé : si une commande est encore
+      // locale, elle n’a pas été confirmée par Django. Sa copie Telegram a été
+      // tentée avant cette suppression.
+      final commandesPerdues = await _commandes
+          .supprimerCommandesNonSynchroniseesDernierRecours();
+
       try {
+        await _references.synchroniserPointsDeVente();
+        await _references.synchroniserEquipes();
         final compte = await _references.synchroniserCatalogue(
           purgeComplete: true,
         );
@@ -101,7 +125,8 @@ class SynchronisationConnexionService {
             'Récupération terminée après conflit du catalogue. '
             'Commandes envoyées : $commandesEnvoyees; '
             'commandes refusées envoyées à Telegram puis retirées : '
-            '$commandesSignalees. Catalogue rechargé : '
+            '$commandesSignalees; commandes non envoyées supprimées en dernier recours : '
+            '$commandesPerdues. Catalogue rechargé : '
             '${compte['produits']} produits, '
             '${compte['sous_produits']} sous-produits, '
             '${compte['stocks']} stocks.';
@@ -147,8 +172,9 @@ class SynchronisationConnexionService {
 
   Future<void> _signalerEtSupprimerCommande(
     Commande commande,
-    Object erreur,
-  ) async {
+    Object erreur, {
+    String typeRapport = 'commande_refusee',
+  }) async {
     if (commande.id == null) {
       throw SynchronisationConnexionException(
         'Une commande refusée n’a pas d’identifiant local; elle est conservée.',
@@ -160,7 +186,7 @@ class SynchronisationConnexionService {
     try {
       for (var index = 0; index < parties.length; index++) {
         await RapportErreursService.envoyerEtAttendreCanal(
-          type: 'commande_refusee',
+          type: typeRapport,
           service: '${commande.idLocal} (${index + 1}/${parties.length})',
           message: parties[index],
         );
@@ -255,31 +281,6 @@ class SynchronisationConnexionService {
     }
     if (courant.isNotEmpty) resultats.add(courant);
     return resultats;
-  }
-
-  bool _estErreurDeConnexion(Object erreur) {
-    final cause = _apiErreur(erreur) ?? erreur;
-    if (cause is SocketException ||
-        cause is TimeoutException ||
-        cause is http.ClientException) {
-      return true;
-    }
-    if (cause is ApiException) {
-      return cause.statusCode == 401 ||
-          cause.statusCode == 403 ||
-          cause.statusCode == 408 ||
-          cause.statusCode == 429 ||
-          cause.statusCode >= 500;
-    }
-    return false;
-  }
-
-  ApiException? _apiErreur(Object erreur) {
-    if (erreur is ApiException) return erreur;
-    if (erreur is CommandeSyncException && erreur.cause is ApiException) {
-      return erreur.cause as ApiException;
-    }
-    return null;
   }
 
   Future<void> _envoyerResume(String resume) async {

@@ -1,11 +1,9 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:http/http.dart' as http;
 
 import 'services/synchronisation/synchronisation_incrementale_service.dart';
 
@@ -19,8 +17,7 @@ import 'pages/inventaire_page.dart';
 import 'pages/transfert_page.dart';
 import 'pages/approvisionnement_page.dart';
 import 'repositories/authentification_repository.dart';
-import 'repositories/equipe_repository.dart';
-import 'repositories/point_vente_repository.dart';
+import 'repositories/commande_repository.dart';
 import 'services/journal_erreurs.dart';
 import 'services/rapport_erreurs_service.dart';
 import 'services/session_expiree.dart';
@@ -134,147 +131,18 @@ class _DemarragePageState extends State<DemarragePage> {
 
   Future<void> _verifierSession() async {
     final session = await _authentificationRepository.obtenirSession();
-
     if (!mounted) return;
-
     if (session != null && session.token.isNotEmpty) {
-      var sessionValide = true;
-      final preferences = await SharedPreferences.getInstance();
-      final catalogueInitialise =
-          preferences.getBool('catalogue_initialise') ?? false;
-      final permissionService = DesktopPermissionsService();
-      final permissions = await permissionService.charger();
-      await permissionService.fermer();
-      var synchronisationCompleteEffectuee = false;
-
-      if (!catalogueInitialise && permissions.peutSynchroniserCatalogue) {
-        if (!await _serveurApiJoignable()) {
-          if (!mounted) return;
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(
-              builder: (_) => const ConnexionPage(
-                erreurInitiale:
-                    'Une connexion au serveur est nécessaire pour charger les données avant l’ouverture.',
-              ),
-            ),
-          );
-          return;
-        }
-        final synchronisation = SynchronisationConnexionService();
-        try {
-          await synchronisation.synchroniserApresConnexion();
-          await preferences.setBool('catalogue_initialise', true);
-          synchronisationCompleteEffectuee = true;
-        } catch (e, st) {
-          await JournalErreurs.enregistrer(
-            type: 'synchronisation_connexion',
-            service: 'initialisation avant ouverture',
-            erreur: e,
-            stackTrace: st,
-          );
-          if (!mounted) return;
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(
-              builder: (_) => ConnexionPage(
-                erreurInitiale:
-                    'La session existe, mais les données n’ont pas pu être synchronisées. Réessaie la connexion.\n$e',
-              ),
-            ),
-          );
-          return;
-        } finally {
-          synchronisation.fermer();
-        }
-      }
-
-      final api = ApiClient();
-      try {
-        if (permissions.peutSynchroniserCatalogue &&
-            !synchronisationCompleteEffectuee && await _serveurApiJoignable()) {
-          await api.get('/user/');
-          final incremental = SynchronisationIncrementaleService();
-          try {
-            await incremental.synchroniser();
-          } finally {
-            incremental.fermer();
-          }
-        }
-      } on ApiException catch (e, st) {
-        if (e.statusCode == 401) {
-          sessionValide = false;
-          try {
-            await _authentificationRepository.deconnecter();
-          } catch (erreur, pile) {
-            await JournalErreurs.enregistrer(
-              type: 'authentification',
-              service: 'expiration de session',
-              erreur: erreur,
-              stackTrace: pile,
-            );
-          }
-        } else {
-          await JournalErreurs.enregistrer(
-            type: 'synchronisation_partielle',
-            service: 'vérification à la réouverture',
-            erreur: e,
-            stackTrace: st,
-          );
-        }
-      } catch (e, st) {
-        // Hors connexion, on garde la session locale et on saute cette
-        // synchronisation de démarrage.
-        final estHorsLigne =
-            e is SocketException ||
-            e is TimeoutException ||
-            e is http.ClientException;
-        if (!estHorsLigne) {
-          await JournalErreurs.enregistrer(
-            type: 'synchronisation_partielle',
-            service: 'vérification à la réouverture',
-            erreur: e,
-            stackTrace: st,
-          );
-        }
-      } finally {
-        api.fermer();
-      }
-
-      if (!mounted) return;
-      if (!sessionValide) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const ConnexionPage()),
-        );
-        return;
-      }
-
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) =>
-              const ApplicationPage(synchronisationInitialeFaite: true),
+              const ApplicationPage(synchronisationInitialeFaite: false),
         ),
       );
     } else {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const ConnexionPage()),
       );
-    }
-  }
-
-  Future<bool> _serveurApiJoignable() async {
-    final uri = Uri.tryParse(ApiClient.baseUrl);
-    if (uri == null || uri.host.isEmpty) return false;
-    Socket? socket;
-    try {
-      socket = await Socket.connect(
-        uri.host,
-        uri.hasPort ? uri.port : (uri.scheme == 'https' ? 443 : 80),
-        timeout: const Duration(seconds: 2),
-      );
-      return true;
-    } catch (_) {
-      return false;
-    } finally {
-      socket?.destroy();
     }
   }
 
@@ -315,8 +183,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
   int _indexActif = 0;
   bool _menuOuvert = true;
   bool _permissionsChargement = true;
-  DesktopPermissions _permissions =
-      const DesktopPermissions(<String, bool>{});
+  DesktopPermissions _permissions = const DesktopPermissions(<String, bool>{});
 
   // ============================================================
   // SYNCHRONISATION INCREMENTALE
@@ -326,6 +193,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
   _synchronisationIncrementaleService;
 
   Timer? _timerSynchronisationIncrementale;
+  bool _synchronisationArrierePlanEnCours = false;
   StreamSubscription<void>? _sessionExpireeSubscription;
 
   // ============================================================
@@ -348,6 +216,9 @@ class _ApplicationPageState extends State<ApplicationPage> {
 
   final GlobalKey<DashboardPageState> _dashboardPageKey =
       GlobalKey<DashboardPageState>();
+
+  final GlobalKey<ProduitPageState> _produitPageKey =
+      GlobalKey<ProduitPageState>();
 
   // ============================================================
   // CONSERVATION DES PAGES
@@ -464,19 +335,46 @@ class _ApplicationPageState extends State<ApplicationPage> {
   }
 
   String _nomMenu(int index) => const [
-    'dashboard', 'caisse', 'factures', 'produit', 'inventaire', 'transfert', 'approvision',
+    'dashboard',
+    'caisse',
+    'factures',
+    'produit',
+    'inventaire',
+    'transfert',
+    'approvision',
   ][index.clamp(0, 6).toInt()];
 
   Future<void> _demarrerSynchronisationArrierePlan() async {
+    if (_synchronisationArrierePlanEnCours ||
+        _permissionsChargement ||
+        !_permissions.peutSynchroniserCatalogue) {
+      return;
+    }
+    _synchronisationArrierePlanEnCours = true;
     try {
-      await _synchroniserIncrementalement();
+      final preferences = await SharedPreferences.getInstance();
+      final catalogueInitialise =
+          preferences.getBool('catalogue_initialise') ?? false;
+      if (!catalogueInitialise) {
+        final synchronisation = SynchronisationConnexionService();
+        try {
+          await synchronisation.synchroniserApresConnexion();
+          await preferences.setBool('catalogue_initialise', true);
+        } finally {
+          synchronisation.fermer();
+        }
+      } else {
+        await _synchroniserIncrementalement();
+      }
     } catch (e, st) {
       await JournalErreurs.enregistrer(
         type: 'synchronisation',
-        service: 'incrémentale',
+        service: 'initiale ou incrémentale en arrière-plan',
         erreur: e,
         stackTrace: st,
       );
+    } finally {
+      _synchronisationArrierePlanEnCours = false;
     }
   }
 
@@ -521,6 +419,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
 
       case 3:
         return ProduitPage(
+          key: _produitPageKey,
           onSynchronisationIncrementale: _synchroniserIncrementalement,
         );
 
@@ -583,10 +482,6 @@ class _ApplicationPageState extends State<ApplicationPage> {
     if (_permissionsChargement || !_permissions.peutSynchroniserCatalogue) {
       return null;
     }
-    final points = await const PointVenteRepository().obtenirTous();
-    final equipes = await const EquipeRepository().obtenirToutes();
-    if (points.isEmpty || equipes.isEmpty) return null;
-
     final resultat = await _synchronisationIncrementaleService.synchroniser();
 
     if (resultat == null) {
@@ -594,6 +489,9 @@ class _ApplicationPageState extends State<ApplicationPage> {
 
       return null;
     }
+
+    await _produitPageKey.currentState?.actualiser();
+    await _caissePageKey.currentState?.actualiserCatalogue();
 
     debugPrint('Synchronisation incrémentale terminée.');
 
@@ -725,7 +623,9 @@ class _ApplicationPageState extends State<ApplicationPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _indexActif < 0 ? 'Accès non configuré' : _titres[_indexActif],
+                  _indexActif < 0
+                      ? 'Accès non configuré'
+                      : _titres[_indexActif],
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -827,10 +727,13 @@ class _ApplicationPageState extends State<ApplicationPage> {
   // ============================================================
 
   void _selectionnerMenu(int index) {
-    if (index < 0 || index >= _pages.length ||
+    if (index < 0 ||
+        index >= _pages.length ||
         !_permissions.indicesAutorises.contains(index)) {
       return;
     }
+
+    final pageFacturesDejaCreee = index == 2 && _pages[index] != null;
 
     setState(() {
       _indexActif = index;
@@ -871,6 +774,15 @@ class _ApplicationPageState extends State<ApplicationPage> {
         if (!mounted) return;
 
         _dashboardPageKey.currentState?.actualiser();
+      });
+    }
+
+    // La page reste montée dans l'IndexedStack. La recharger à chaque retour
+    // récupère les suppressions faites sur Django depuis sa dernière visite.
+    if (index == 2 && pageFacturesDejaCreee) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_facturesPageKey.currentState?.actualiser());
       });
     }
   }
@@ -967,10 +879,66 @@ class _ApplicationPageState extends State<ApplicationPage> {
 
   Future<void> _seDeconnecter() async {
     final authentificationRepository = AuthentificationRepository();
-
-    await authentificationRepository.deconnecter();
-
-    authentificationRepository.fermer();
+    try {
+      await authentificationRepository.deconnecter();
+    } on CommandesLocalesNonSynchroniseesException catch (e) {
+      if (!mounted) return;
+      final commande = e.nombre == 1 ? 'commande' : 'commandes';
+      final accord = e.nombre == 1 ? 'e' : 'es';
+      final auxiliaire = e.nombre == 1 ? 'n’a' : 'n’ont';
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Déconnexion impossible pour le moment'),
+          content: Text(
+            'Il reste ${e.nombre} $commande enregistré$accord sur cet ordinateur '
+            'qui $auxiliaire pas encore été envoyé$accord.\n\n'
+            'Pour garder ces ventes, reste connecté et termine leur envoi avec '
+            'le bouton de synchronisation. Si une commande est encore en '
+            'préparation, valide-la ou supprime-la depuis la caisse. Si son '
+            'envoi est refusé et que tu ne peux pas la corriger, supprime-la '
+            'aussi depuis la caisse. Tu pourras te déconnecter quand il ne '
+            'restera plus de commande à traiter.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Rester connecté'),
+            ),
+          ],
+        ),
+      );
+      return;
+    } catch (e, st) {
+      await JournalErreurs.enregistrer(
+        type: 'deconnexion_refusee',
+        service: 'commandes locales',
+        erreur: e,
+        stackTrace: st,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Déconnexion non effectuée'),
+          content: const Text(
+            'Je n’ai pas pu vérifier les commandes enregistrées sur cet '
+            'ordinateur. Tu restes connecté pour éviter de perdre une vente. '
+            'Réessaie dans un instant. Si le problème continue, contacte '
+            'l’administrateur.',
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Compris'),
+            ),
+          ],
+        ),
+      );
+      return;
+    } finally {
+      authentificationRepository.fermer();
+    }
 
     if (!mounted) return;
 

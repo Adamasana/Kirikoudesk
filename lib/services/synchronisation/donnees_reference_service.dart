@@ -314,13 +314,15 @@ class DonneesReferenceService {
           'SELECT COUNT(*) AS total FROM ${DatabaseTables.shop} '
           'WHERE article_id IS NOT NULL',
         );
+        // Les commandes locales conservées pour l’historique gardent leurs
+        // quantités, couleurs, pointures et prix; seul le lien vers le
+        // référentiel qui va être reconstruit est détaché.
         final referencesRestantes =
             (commandesAvecArticles.first['total'] as num).toInt();
-
         if (referencesRestantes > 0) {
-          throw StateError(
-            'Le catalogue complet ne peut pas être vidé : '
-            '$referencesRestantes ligne(s) de commande y font encore référence.',
+          await txn.rawUpdate(
+            'UPDATE ${DatabaseTables.shop} SET article_id = NULL '
+            'WHERE article_id IS NOT NULL',
           );
         }
 
@@ -332,6 +334,7 @@ class DonneesReferenceService {
           {
             'dernier_produit_id': 0,
             'dernier_sous_produit_id': 0,
+            'dernier_stock_id': 0,
             'date_derniere_synchronisation': null,
           },
           where: 'id = ?',
@@ -463,6 +466,10 @@ class DonneesReferenceService {
               (max, item) => item.id > max ? item.id : max,
             ),
             'dernier_sous_produit_id': sousProduits.fold<int>(
+              0,
+              (max, item) => item.id > max ? item.id : max,
+            ),
+            'dernier_stock_id': stocks.fold<int>(
               0,
               (max, item) => item.id > max ? item.id : max,
             ),

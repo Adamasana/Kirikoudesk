@@ -1,4 +1,3 @@
-
 import 'package:sqflite/sqflite.dart';
 
 import 'database_tables.dart';
@@ -12,13 +11,9 @@ class DatabaseMigrations {
     String table,
     String colonne,
   ) async {
-    final resultats = await db.rawQuery(
-      'PRAGMA table_info($table)',
-    );
+    final resultats = await db.rawQuery('PRAGMA table_info($table)');
 
-    return resultats.any(
-      (ligne) => ligne['name'] == colonne,
-    );
+    return resultats.any((ligne) => ligne['name'] == colonne);
   }
 
   static Future<void> onCreate(Database db) async {
@@ -326,6 +321,8 @@ class DatabaseMigrations {
 
     await creerTablesInventaire(db);
 
+    await creerTableOperationBrouillon(db);
+
     // ============================================================
     // SYNCHRONISATION INCREMENTALE
     // ============================================================
@@ -337,9 +334,7 @@ class DatabaseMigrations {
   // TABLES INVENTAIRE
   // ============================================================
 
-  static Future<void> creerTablesInventaire(
-    DatabaseExecutor db,
-  ) async {
+  static Future<void> creerTablesInventaire(DatabaseExecutor db) async {
     await db.execute('''
       CREATE TABLE inventaire (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -394,6 +389,21 @@ class DatabaseMigrations {
     ''');
   }
 
+  static Future<void> creerTableOperationBrouillon(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ${DatabaseTables.operationBrouillon} (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        utilisateur_id INTEGER NOT NULL,
+        point_vente_id INTEGER NOT NULL,
+        reference TEXT NOT NULL DEFAULT '',
+        donnees_json TEXT NOT NULL,
+        date_modification TEXT NOT NULL,
+        UNIQUE(type, utilisateur_id, point_vente_id, reference)
+      )
+    ''');
+  }
+
   // ============================================================
   // TABLE SYNCHRONISATION INCREMENTALE
   // ============================================================
@@ -410,6 +420,8 @@ class DatabaseMigrations {
 
         dernier_sous_produit_id INTEGER NOT NULL DEFAULT 0,
 
+        dernier_stock_id INTEGER NOT NULL DEFAULT 0,
+
         date_derniere_synchronisation TEXT
       )
     ''');
@@ -420,6 +432,7 @@ class DatabaseMigrations {
         'id': 1,
         'dernier_produit_id': 0,
         'dernier_sous_produit_id': 0,
+        'dernier_stock_id': 0,
       },
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
@@ -497,6 +510,37 @@ class DatabaseMigrations {
         CREATE INDEX IF NOT EXISTS idx_shop_commande_id
         ON ${DatabaseTables.shop}(commande_id, id)
       ''');
+    }
+
+    if (oldVersion < 6) {
+      final tables = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+        [DatabaseTables.synchronisationIncrementale],
+      );
+      if (tables.isNotEmpty) {
+        final stockCursorExiste = await _colonneExiste(
+          db,
+          DatabaseTables.synchronisationIncrementale,
+          'dernier_stock_id',
+        );
+        if (!stockCursorExiste) {
+          await db.execute('''
+            ALTER TABLE ${DatabaseTables.synchronisationIncrementale}
+            ADD COLUMN dernier_stock_id INTEGER NOT NULL DEFAULT 0
+          ''');
+          await db.rawUpdate('''
+            UPDATE ${DatabaseTables.synchronisationIncrementale}
+            SET dernier_stock_id = COALESCE(
+              (SELECT MAX(id) FROM ${DatabaseTables.stock}), 0
+            )
+            WHERE id = 1
+          ''');
+        }
+      }
+    }
+
+    if (oldVersion < 7) {
+      await creerTableOperationBrouillon(db);
     }
   }
 }

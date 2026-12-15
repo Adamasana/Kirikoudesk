@@ -279,41 +279,47 @@ class TransfertScanPanel extends StatefulWidget {
 }
 
 class _TransfertScanPanelState extends State<TransfertScanPanel> {
-  late Map<String, int> _quantites;
+  late List<String> _scans;
   ScannerUsbController? _scanner;
 
   @override
   void initState() {
     super.initState();
-    _quantites = Map.of(widget.quantitesInitiales);
+    _scans = [
+      for (final entry in widget.quantitesInitiales.entries)
+        for (var i = 0; i < entry.value; i++) entry.key,
+    ];
     _scanner = ScannerUsbController(
       onCodeScanne: _ajouterScan,
       estActif: () => mounted && widget.actif,
       onErreur: (error) {
-        if (mounted) widget.onChanged(Map.of(_quantites));
+        if (mounted) widget.onChanged(_quantitesGroupees);
       },
     )..demarrer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onChanged(Map.of(_quantites));
+      if (mounted) widget.onChanged(_quantitesGroupees);
     });
   }
 
   Future<void> _ajouterScan(String code) async {
     final numero = code.trim();
     if (numero.isEmpty || !mounted || !widget.actif) return;
-    setState(() => _quantites[numero] = (_quantites[numero] ?? 0) + 1);
-    widget.onChanged(Map.of(_quantites));
+    setState(() => _scans.add(numero));
+    widget.onChanged(_quantitesGroupees);
   }
 
-  void _retirerUn(String code) {
-    final quantite = _quantites[code] ?? 0;
-    if (quantite <= 1) {
-      _quantites.remove(code);
-    } else {
-      _quantites[code] = quantite - 1;
+  Map<String, int> get _quantitesGroupees {
+    final quantites = <String, int>{};
+    for (final code in _scans) {
+      quantites.update(code, (value) => value + 1, ifAbsent: () => 1);
     }
-    setState(() {});
-    widget.onChanged(Map.of(_quantites));
+    return quantites;
+  }
+
+  void _retirerScan(int index) {
+    if (index < 0 || index >= _scans.length) return;
+    setState(() => _scans.removeAt(index));
+    widget.onChanged(_quantitesGroupees);
   }
 
   @override
@@ -324,7 +330,7 @@ class _TransfertScanPanelState extends State<TransfertScanPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final codes = _quantites.keys.toList()..sort();
+    final total = _scans.length;
     return Container(
       height: widget.height,
       width: double.infinity,
@@ -333,7 +339,7 @@ class _TransfertScanPanelState extends State<TransfertScanPanel> {
         borderRadius: BorderRadius.circular(9),
         border: Border.all(color: Couleurs.bordure),
       ),
-      child: codes.isEmpty
+      child: _scans.isEmpty
           ? const Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -347,73 +353,56 @@ class _TransfertScanPanelState extends State<TransfertScanPanel> {
                 ],
               ),
             )
-          : ListView.separated(
+          : GridView.builder(
               padding: const EdgeInsets.all(10),
-              itemCount: codes.length,
-              separatorBuilder: (context, index) => const SizedBox(height: 6),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 230,
+                mainAxisExtent: 68,
+                crossAxisSpacing: 10,
+                mainAxisSpacing: 10,
+              ),
+              itemCount: total,
               itemBuilder: (context, index) {
-                final code = codes[index];
+                final code = _scans[index];
                 return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 7,
-                  ),
+                  padding: const EdgeInsets.only(left: 13, right: 5),
                   decoration: BoxDecoration(
                     color: Couleurs.blanc,
                     border: Border.all(color: Couleurs.bordure),
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(9),
                   ),
                   child: Row(
                     children: [
                       const Icon(
                         Icons.qr_code_2,
                         color: Couleurs.primaire,
-                        size: 20,
+                        size: 21,
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              code,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            if (widget.libelles[code]?.isNotEmpty == true)
-                              Text(
-                                widget.libelles[code]!,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Couleurs.muted,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      if (widget.attendus.containsKey(code))
-                        Text(
-                          'Envoyé : ${widget.attendus[code]}   ',
+                        child: Text(
+                          code,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 11,
-                            color: Couleurs.muted,
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: Couleurs.texte,
                           ),
-                        ),
-                      Text(
-                        '× ${_quantites[code]}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w700,
-                          color: Couleurs.primaire,
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Retirer un scan',
+                        tooltip: 'Supprimer ce scan',
                         visualDensity: VisualDensity.compact,
-                        onPressed: widget.actif ? () => _retirerUn(code) : null,
-                        icon: const Icon(Icons.remove_circle_outline, size: 18),
+                        onPressed: widget.actif
+                            ? () => _retirerScan(index)
+                            : null,
+                        icon: const Icon(
+                          Icons.close,
+                          size: 17,
+                          color: Couleurs.danger,
+                        ),
                       ),
                     ],
                   ),
@@ -466,6 +455,7 @@ class _MessageErreur extends StatelessWidget {
 
 class TransfertDetailDialog extends StatefulWidget {
   final TransfertStock initial;
+  final String utilisateurCourant;
   final TransfertStockService service;
   final Map<String, String> libelles;
   final VoidCallback onStockModifie;
@@ -477,6 +467,7 @@ class TransfertDetailDialog extends StatefulWidget {
   const TransfertDetailDialog({
     super.key,
     required this.initial,
+    this.utilisateurCourant = '',
     required this.service,
     required this.libelles,
     required this.onStockModifie,
@@ -577,6 +568,20 @@ class _TransfertDetailDialogState extends State<TransfertDetailDialog> {
     if (success) widget.onStockModifie();
   }
 
+  Future<void> _annulerTransfert() async {
+    final oui = await _confirmerDialogue(
+      titre: 'Annuler ce transfert ?',
+      message:
+          'Les quantités envoyées seront remises dans le stock de départ. Cette action est réservée à la personne qui a créé le transfert.',
+      action: 'Annuler le transfert',
+    );
+    if (!oui || !mounted) return;
+    final success = await _executer(
+      () => widget.service.annuler(_transfert.id),
+    );
+    if (success) widget.onStockModifie();
+  }
+
   Future<bool> _executer(Future<TransfertStock> Function() action) async {
     if (_operation) return false;
     setState(() {
@@ -591,7 +596,12 @@ class _TransfertDetailDialogState extends State<TransfertDetailDialog> {
       return true;
     } catch (e) {
       _journaliser(e, 'action sur transfert');
-      if (mounted) setState(() => _erreur = _messageErreur(e));
+      if (mounted) {
+        final message = e is ApiException && e.statusCode == 404
+            ? 'Le serveur connecté ne reconnaît pas encore cette action ou ce transfert. Aucune remise en stock n’a été confirmée. Le serveur doit être mis à jour avant de réessayer.'
+            : _messageErreur(e);
+        setState(() => _erreur = message);
+      }
       return false;
     } finally {
       if (mounted) setState(() => _operation = false);
@@ -603,15 +613,30 @@ class _TransfertDetailDialogState extends State<TransfertDetailDialog> {
     'attente_confirmation' => 'Confirmation de l’écart requise',
     'ecart_confirme' => 'Écart confirmé — réception à finaliser',
     'termine' => 'Terminé',
+    'annule' => 'Annulé',
     _ => statut,
   };
 
   Color _couleurStatut(String statut) => switch (statut) {
     'termine' => Couleurs.succes,
+    'annule' => Couleurs.muted,
     'attente_confirmation' => Couleurs.avertissement,
     'ecart_confirme' => Couleurs.information,
     _ => Couleurs.primaire,
   };
+
+  bool get _peutAnnulerLocalement {
+    final statutActif = const {
+      'en_cours',
+      'attente_confirmation',
+      'ecart_confirme',
+    }.contains(_transfert.statut);
+    return statutActif &&
+        (_transfert.peutAnnuler ||
+            (widget.utilisateurCourant.isNotEmpty &&
+                widget.utilisateurCourant.trim().toLowerCase() ==
+                    _transfert.initiePar.trim().toLowerCase()));
+  }
 
   @override
   void initState() {
@@ -692,6 +717,25 @@ class _TransfertDetailDialogState extends State<TransfertDetailDialog> {
                 ),
               ),
             ),
+            if (_peutAnnulerLocalement) ...[
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Couleurs.danger,
+                    side: const BorderSide(color: Couleurs.danger, width: 1.3),
+                    minimumSize: const Size(190, 46),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                  ),
+                  onPressed: _operation ? null : _annulerTransfert,
+                  icon: const Icon(Icons.cancel_outlined, size: 19),
+                  label: const Text('Annuler le transfert'),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             Expanded(child: _TableauDetailTransfert(unites: _transfert.unites)),
             const SizedBox(height: 8),

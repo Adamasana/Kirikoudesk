@@ -167,6 +167,7 @@ class _TransfertPageState extends State<TransfertPage> {
           destinations: destinations,
           libelles: _libelles,
           requestId: _service.creerUuid(),
+          utilisateurId: session!.utilisateurId,
           onValider: (destinationId, quantites, requestId) async {
             return _service.creerTransfert(
               pointDeVenteDestinationId: destinationId,
@@ -191,6 +192,7 @@ class _TransfertPageState extends State<TransfertPage> {
       barrierDismissible: false,
       builder: (context) => TransfertDetailDialog(
         initial: transfert,
+        utilisateurCourant: _session?.username ?? '',
         service: _service,
         libelles: _libelles,
         onStockModifie: () => unawaited(_actualiserStocksLocaux()),
@@ -201,6 +203,8 @@ class _TransfertPageState extends State<TransfertPage> {
                 builder: (context) => TransfertReceptionPage(
                   transfert: transfert,
                   libelles: _libelles,
+                  utilisateurId: _session?.utilisateurId ?? 0,
+                  pointVenteId: _session?.pointVenteId ?? 0,
                   onValider: (quantites) async {
                     final result = await _service.envoyerReception(
                       transfertId: transfert.id,
@@ -254,11 +258,13 @@ class _TransfertPageState extends State<TransfertPage> {
     'attente_confirmation' => 'Écart à confirmer',
     'ecart_confirme' => 'À finaliser',
     'termine' => 'Terminé',
+    'annule' => 'Annulé',
     _ => statut,
   };
 
   Color _couleurStatut(String statut) => switch (statut) {
     'termine' => Couleurs.succes,
+    'annule' => Couleurs.muted,
     'attente_confirmation' => Couleurs.avertissement,
     'ecart_confirme' => Couleurs.information,
     _ => Couleurs.primaire,
@@ -272,7 +278,9 @@ class _TransfertPageState extends State<TransfertPage> {
 
   @override
   Widget build(BuildContext context) {
-    final totalEnCours = _transferts.where((t) => t.statut != 'termine').length;
+    final totalEnCours = _transferts
+        .where((t) => t.statut != 'termine' && t.statut != 'annule')
+        .length;
     return Scaffold(
       backgroundColor: Couleurs.fond,
       body: SafeArea(

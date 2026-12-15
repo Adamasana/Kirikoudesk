@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/session.dart';
@@ -7,6 +9,7 @@ import '../repositories/utilisateur_repository.dart';
 import '../services/api/api_client.dart';
 import '../services/journal_erreurs.dart';
 import '../services/rapport_erreurs_service.dart';
+import 'commande_repository.dart';
 
 void _debugLog(String message) {}
 
@@ -302,7 +305,7 @@ class AuthentificationRepository {
 
     try {
       await session.sauvegarder();
-      await RapportErreursService.transmettre();
+      unawaited(RapportErreursService.transmettre());
     } catch (e, st) {
       await JournalErreurs.enregistrer(
         type: 'stockage_local',
@@ -417,47 +420,48 @@ class AuthentificationRepository {
     _debugLog('DÉCONNEXION');
     _debugLog('============================================================');
 
+    final commandesLocales = await const CommandeRepository()
+        .compterCommandesNonSynchronisees();
+    if (commandesLocales > 0) {
+      throw CommandesLocalesNonSynchroniseesException(commandesLocales);
+    }
+
     final preferences = await SharedPreferences.getInstance();
+    final anciennesValeurs = <String, Object>{};
+    for (final cle in preferences.getKeys().where(
+      (cle) => cle.startsWith('auth_'),
+    )) {
+      final valeur = preferences.get(cle);
+      if (valeur != null) anciennesValeurs[cle] = valeur;
+    }
 
-    await preferences.remove('auth_token');
-
-    await preferences.remove('auth_user_id');
-
-    await preferences.remove('auth_django_user_id');
-
-    await preferences.remove('auth_utilisateur_id');
-
-    await preferences.remove('auth_numero');
-
-    await preferences.remove('auth_username');
-
-    await preferences.remove('auth_email');
-
-    await preferences.remove('auth_first_name');
-
-    await preferences.remove('auth_last_name');
-
-    await preferences.remove('auth_telephone');
-
-    await preferences.remove('auth_adresse');
-
-    await preferences.remove('auth_statut');
-
-    await preferences.remove('auth_post');
-
-    await preferences.remove('auth_points');
-
-    await preferences.remove('auth_boutique_id');
-
-    await preferences.remove('auth_boutique_nom');
-
-    await preferences.remove('auth_boutique_identifiant');
-
-    await preferences.remove('auth_point_vente_id');
-
-    await preferences.remove('auth_ville');
-
-    await preferences.remove('auth_quartier');
+    try {
+      for (final cle in anciennesValeurs.keys) {
+        await preferences.remove(cle);
+      }
+    } catch (_) {
+      // Si l'effacement de la session échoue à mi-chemin, tenter de restaurer
+      // les valeurs afin de ne pas laisser un compte dans un état incomplet.
+      for (final entree in anciennesValeurs.entries) {
+        final valeur = entree.value;
+        try {
+          if (valeur is String) {
+            await preferences.setString(entree.key, valeur);
+          } else if (valeur is bool) {
+            await preferences.setBool(entree.key, valeur);
+          } else if (valeur is int) {
+            await preferences.setInt(entree.key, valeur);
+          } else if (valeur is double) {
+            await preferences.setDouble(entree.key, valeur);
+          } else if (valeur is List<String>) {
+            await preferences.setStringList(entree.key, valeur);
+          }
+        } catch (_) {
+          // Continuer la restauration des autres éléments de session.
+        }
+      }
+      rethrow;
+    }
 
     _debugLog('Session locale supprimée.');
     _debugLog('============================================================');

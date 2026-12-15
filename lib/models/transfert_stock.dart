@@ -54,6 +54,7 @@ class TransfertStock {
   final List<UniteTransfert> unites;
   final bool peutConfirmerEcart;
   final bool peutReceptionner;
+  final bool peutAnnuler;
 
   const TransfertStock({
     required this.id,
@@ -73,6 +74,7 @@ class TransfertStock {
     required this.unites,
     required this.peutConfirmerEcart,
     required this.peutReceptionner,
+    required this.peutAnnuler,
   });
 
   factory TransfertStock.fromMap(Map<String, dynamic> map) {
@@ -103,6 +105,7 @@ class TransfertStock {
           : const [],
       peutConfirmerEcart: map['peut_confirmer_ecart'] == true,
       peutReceptionner: map['peut_receptionner'] == true,
+      peutAnnuler: map['peut_annuler'] == true,
     );
   }
 

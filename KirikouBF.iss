@@ -4,7 +4,9 @@
 ; ================================================================
 
 #define MyAppName "KirikouBF"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.1"
+#endif
 #define MyAppPublisher "KirikouBF"
 #define MyAppExeName "kirikoubf_desktop.exe"
 
@@ -36,6 +38,9 @@ OutputBaseFilename=KirikouBF-Setup-{#MyAppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+CloseApplications=force
+RestartApplications=no
+CloseApplicationsFilter=kirikoubf_desktop.exe
 
 ; ================================================================
 ; DESINSTALLATION
@@ -108,4 +113,4 @@ Filename: "{tmp}\vc_redist.x64.exe"; \
 Filename: "{app}\{#MyAppExeName}"; \
     Description: "Lancer KirikouBF"; \
     WorkingDir: "{app}"; \
-    Flags: nowait postinstall skipifsilent
+    Flags: nowait postinstall skipifsilent unchecked

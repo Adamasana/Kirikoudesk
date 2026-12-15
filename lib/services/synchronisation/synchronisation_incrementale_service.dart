@@ -17,9 +17,9 @@ class SynchronisationIncrementaleService {
   /// Empêche plusieurs synchronisations simultanées,
   /// même si plusieurs instances du service existent.
 
-  static bool _synchronisationEnCours = false;
+  static Future<Map<String, int>?>? _synchronisationEnCours;
 
-  bool get estEnCours => _synchronisationEnCours;
+  bool get estEnCours => _synchronisationEnCours != null;
 
   // ============================================================
   // CONSTRUCTEUR
@@ -45,121 +45,122 @@ class SynchronisationIncrementaleService {
   /// 4. Récupération des nouveaux sous-produits et stocks.
   /// 5. Enregistrement des sous-produits et stocks.
   ///
-  /// Retourne null si une autre synchronisation est déjà en cours.
+  /// Si une synchronisation est déjà en cours, attend son résultat.
   ///
   /// En cas d'erreur, l'exception est propagée à l'appelant.
 
-  Future<Map<String, int>?> synchroniser() async {
-    // ----------------------------------------------------------
-    // VERIFIER LE VERROU
-    // ----------------------------------------------------------
+  Future<Map<String, int>?> synchroniser() {
+    final enCours = _synchronisationEnCours;
+    if (enCours != null) return enCours;
 
-    if (_synchronisationEnCours) {
-      return null;
+    late final Future<Map<String, int>?> operation;
+    operation = _synchroniserUneFois().whenComplete(() {
+      if (identical(_synchronisationEnCours, operation)) {
+        _synchronisationEnCours = null;
+      }
+    });
+    _synchronisationEnCours = operation;
+    return operation;
+  }
+
+  Future<Map<String, int>?> _synchroniserUneFois() async {
+    // --------------------------------------------------------
+    // 1. INITIALISER LES CURSEURS
+    // --------------------------------------------------------
+
+    final curseurs = await _repository.initialiserCurseurs();
+
+    final dernierProduitId = curseurs['dernier_produit_id']!;
+
+    final dernierSousProduitId = curseurs['dernier_sous_produit_id']!;
+    final dernierStockId = curseurs['dernier_stock_id']!;
+
+    int nombreProduits = 0;
+    int nombreSousProduits = 0;
+    int nombreStocks = 0;
+
+    // --------------------------------------------------------
+    // 2. RECUPERER LES NOUVEAUX PRODUITS
+    // --------------------------------------------------------
+
+    final reponseProduits = await _avecReprises(
+      () => _apiClient.obtenirNouveauxProduits(dernierId: dernierProduitId),
+    );
+
+    _verifierReponse(reponseProduits, 'Récupération des nouveaux produits');
+
+    final produits = _extraireListe(reponseProduits, 'produits');
+
+    final nouveauDernierProduitId = _extraireDernierId(
+      reponseProduits,
+      'dernier_id',
+    );
+
+    // --------------------------------------------------------
+    // 3. ENREGISTRER LES NOUVEAUX PRODUITS
+    // --------------------------------------------------------
+
+    if (produits.isNotEmpty) {
+      await _repository.enregistrerNouveauxProduits(
+        produits: produits,
+        dernierId: nouveauDernierProduitId,
+      );
+
+      nombreProduits = produits.length;
     }
 
-    _synchronisationEnCours = true;
+    // --------------------------------------------------------
+    // 4. RECUPERER LES NOUVEAUX SOUS-PRODUITS ET STOCKS
+    // --------------------------------------------------------
 
-    try {
-      // --------------------------------------------------------
-      // 1. INITIALISER LES CURSEURS
-      // --------------------------------------------------------
+    final reponseSousProduits = await _avecReprises(
+      () => _apiClient.obtenirNouveauxSousProduits(
+        dernierId: dernierSousProduitId,
+        dernierStockId: dernierStockId,
+      ),
+    );
 
-      final curseurs = await _repository.initialiserCurseurs();
+    _verifierReponse(
+      reponseSousProduits,
+      'Récupération des nouveaux sous-produits',
+    );
 
-      final dernierProduitId = curseurs['dernier_produit_id']!;
+    final sousProduits = _extraireListe(reponseSousProduits, 'sous_produits');
 
-      final dernierSousProduitId = curseurs['dernier_sous_produit_id']!;
+    final stocks = _extraireListe(reponseSousProduits, 'stocks');
 
-      int nombreProduits = 0;
-      int nombreSousProduits = 0;
-      int nombreStocks = 0;
+    final nouveauDernierSousProduitId = _extraireDernierId(
+      reponseSousProduits,
+      'dernier_id',
+    );
+    final nouveauDernierStockId = _extraireDernierId(
+      reponseSousProduits,
+      'dernier_stock_id',
+    );
 
-      // --------------------------------------------------------
-      // 2. RECUPERER LES NOUVEAUX PRODUITS
-      // --------------------------------------------------------
+    // --------------------------------------------------------
+    // 5. ENREGISTRER LES SOUS-PRODUITS ET STOCKS
+    // --------------------------------------------------------
 
-      final reponseProduits = await _avecReprises(
-        () => _apiClient.obtenirNouveauxProduits(dernierId: dernierProduitId),
-      );
+    await _repository.enregistrerNouveauxSousProduits(
+      sousProduits: sousProduits,
+      stocks: stocks,
+      dernierId: nouveauDernierSousProduitId,
+      dernierStockId: nouveauDernierStockId,
+    );
 
-      _verifierReponse(reponseProduits, 'Récupération des nouveaux produits');
+    nombreSousProduits = sousProduits.length;
+    nombreStocks = stocks.length;
 
-      final produits = _extraireListe(reponseProduits, 'produits');
+    // --------------------------------------------------------
+    // 6. RETOURNER LE BILAN
+    // --------------------------------------------------------
 
-      final nouveauDernierProduitId = _extraireDernierId(
-        reponseProduits,
-        'dernier_id',
-      );
-
-      // --------------------------------------------------------
-      // 3. ENREGISTRER LES NOUVEAUX PRODUITS
-      // --------------------------------------------------------
-
-      if (produits.isNotEmpty) {
-        await _repository.enregistrerNouveauxProduits(
-          produits: produits,
-          dernierId: nouveauDernierProduitId,
-        );
-
-        nombreProduits = produits.length;
-      }
-
-      // --------------------------------------------------------
-      // 4. RECUPERER LES NOUVEAUX SOUS-PRODUITS ET STOCKS
-      // --------------------------------------------------------
-
-      final reponseSousProduits = await _avecReprises(
-        () => _apiClient.obtenirNouveauxSousProduits(
-          dernierId: dernierSousProduitId,
-        ),
-      );
-
-      _verifierReponse(
-        reponseSousProduits,
-        'Récupération des nouveaux sous-produits',
-      );
-
-      final sousProduits = _extraireListe(reponseSousProduits, 'sous_produits');
-
-      final stocks = _extraireListe(reponseSousProduits, 'stocks');
-
-      final nouveauDernierSousProduitId = _extraireDernierId(
-        reponseSousProduits,
-        'dernier_id',
-      );
-
-      // --------------------------------------------------------
-      // 5. ENREGISTRER LES SOUS-PRODUITS ET STOCKS
-      // --------------------------------------------------------
-
-      if (sousProduits.isNotEmpty || stocks.isNotEmpty) {
-        await _repository.enregistrerNouveauxSousProduits(
-          sousProduits: sousProduits,
-          stocks: stocks,
-          dernierId: nouveauDernierSousProduitId,
-        );
-
-        nombreSousProduits = sousProduits.length;
-        nombreStocks = stocks.length;
-      }
-
-      // --------------------------------------------------------
-      // 6. RETOURNER LE BILAN
-      // --------------------------------------------------------
-
-      return {
-        'produits': nombreProduits,
-        'sous_produits': nombreSousProduits,
-        'stocks': nombreStocks,
-      };
-    } finally {
-      // --------------------------------------------------------
-      // LIBERER LE VERROU
-      // --------------------------------------------------------
-
-      _synchronisationEnCours = false;
-    }
+    return {
+      'produits': nombreProduits,
+      'sous_produits': nombreSousProduits,
+      'stocks': nombreStocks,
+    };
   }
 
   // ============================================================
