@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
@@ -19,6 +20,7 @@ import 'pages/approvisionnement_page.dart';
 import 'repositories/authentification_repository.dart';
 import 'repositories/commande_repository.dart';
 import 'services/journal_erreurs.dart';
+import 'services/journal_demarrage.dart';
 import 'services/rapport_erreurs_service.dart';
 import 'services/session_expiree.dart';
 import 'services/api/api_client.dart';
@@ -29,10 +31,16 @@ import 'services/desktop_permissions_service.dart';
 import 'widgets/menu_lateral.dart';
 import 'theme/couleurs.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
+    unawaited(
+      JournalDemarrage.ecrire(
+        'flutter_error',
+        detail: '${details.exception.runtimeType}: ${details.exception}',
+      ),
+    );
     unawaited(
       JournalErreurs.enregistrer(
         type: 'FlutterError',
@@ -44,6 +52,12 @@ void main() async {
   };
   PlatformDispatcher.instance.onError = (error, stack) {
     unawaited(
+      JournalDemarrage.ecrire(
+        'dart_runtime_error',
+        detail: '${error.runtimeType}: $error',
+      ),
+    );
+    unawaited(
       JournalErreurs.enregistrer(
         type: 'PlatformError',
         service: 'Dart runtime',
@@ -54,33 +68,10 @@ void main() async {
     return true;
   };
 
-  sqfliteFfiInit();
-  databaseFactory = databaseFactoryFfi;
+  unawaited(JournalDemarrage.ecrire('lancement_flutter'));
 
-  try {
-    await DatabaseHelper.obtenirBase();
-  } catch (e, st) {
-    await JournalErreurs.enregistrer(
-      type: 'initialisation_sqlite',
-      service: 'démarrage application',
-      erreur: e,
-      stackTrace: st,
-    );
-    unawaited(RapportErreursService.transmettre());
-    runApp(
-      MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text('Impossible d’ouvrir les données locales : $e'),
-            ),
-          ),
-        ),
-      ),
-    );
-    return;
-  }
+  // Afficher la fenêtre avant tout accès disque ou lecture de session.
+  // Les étapes longues s'exécutent ensuite dans DemarragePage avec un état visible.
   unawaited(RapportErreursService.transmettre());
   Timer.periodic(const Duration(minutes: 5), (_) {
     unawaited(RapportErreursService.transmettre());
@@ -122,41 +113,351 @@ class DemarragePage extends StatefulWidget {
 class _DemarragePageState extends State<DemarragePage> {
   final AuthentificationRepository _authentificationRepository =
       AuthentificationRepository();
+  String _etape = 'Préparation du logiciel';
+  String? _erreur;
+  Object? _erreurTechnique;
+  bool _enCours = false;
+  bool _etapeLongue = false;
+  Timer? _surveillanceEtape;
+  DateTime? _debutEtape;
 
   @override
   void initState() {
     super.initState();
-    _verifierSession();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_verifierSession());
+    });
   }
 
   Future<void> _verifierSession() async {
-    final session = await _authentificationRepository.obtenirSession();
-    if (!mounted) return;
-    if (session != null && session.token.isNotEmpty) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) =>
-              const ApplicationPage(synchronisationInitialeFaite: false),
+    if (_enCours) return;
+    setState(() {
+      _enCours = true;
+      _erreur = null;
+      _erreurTechnique = null;
+    });
+    _suivreEtape('Initialisation des données locales');
+    try {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+      _suivreEtape('Ouverture des données locales');
+      await DatabaseHelper.obtenirBaseAvecRecuperation();
+      if (DatabaseHelper.baseReconstruite) {
+        final cause =
+            DatabaseHelper.erreurBaseReparee ??
+            StateError('SQLite a demandé une reconstruction de la base.');
+        await JournalErreurs.enregistrer(
+          type: 'sqlite_base_reconstruite',
+          service: 'réparation automatique au démarrage',
+          erreur: cause,
+          stackTrace: DatabaseHelper.pileErreurBaseReparee,
+          contexte: {
+            'etape_demarrage': 'ouverture SQLite',
+            'chemin_sqlite': DatabaseHelper.cheminBaseActif,
+            'action': 'base locale supprimée et recréée',
+          },
+        );
+        unawaited(
+          JournalDemarrage.ecrire(
+            'sqlite_reconstruite',
+            detail:
+                'La base illisible a été recréée; une synchronisation complète sera requise.',
+          ),
+        );
+        final preferences = await SharedPreferences.getInstance().timeout(
+          const Duration(seconds: 10),
+        );
+        await preferences
+            .setBool('catalogue_initialise', false)
+            .timeout(const Duration(seconds: 10));
+        await _effacerSessionLocale(preferences);
+        DatabaseHelper.confirmerBaseReconstruite();
+        if (!mounted) return;
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => const ConnexionPage(
+              erreurInitiale:
+                  'Les données locales ont été reconstruites. Connecte-toi pour recharger les données de ta boutique.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      _suivreEtape('Lecture de la session');
+      final session = await _authentificationRepository.obtenirSession();
+      if (!mounted) return;
+      if (session != null && session.token.isNotEmpty) {
+        unawaited(JournalDemarrage.ecrire('session_presente'));
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) =>
+                const ApplicationPage(synchronisationInitialeFaite: false),
+          ),
+        );
+      } else {
+        unawaited(JournalDemarrage.ecrire('aucune_session_locale'));
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const ConnexionPage()),
+        );
+      }
+    } catch (erreur, pile) {
+      unawaited(
+        JournalDemarrage.ecrire(
+          'echec_demarrage',
+          detail: '$_etape — ${erreur.runtimeType}: $erreur',
         ),
       );
-    } else {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const ConnexionPage()),
+      unawaited(
+        JournalErreurs.enregistrer(
+          type: _etape.contains('session')
+              ? 'lecture_session'
+              : 'initialisation_sqlite',
+          service: _etape,
+          erreur: erreur,
+          stackTrace: pile,
+          contexte: {
+            'etape_demarrage': _etape,
+            'plateforme': 'Windows desktop',
+            'version_platforme': Platform.operatingSystemVersion,
+            'chemin_sqlite': DatabaseHelper.cheminBaseActif,
+            if (_debutEtape != null)
+              'duree_etape_secondes': DateTime.now()
+                  .difference(_debutEtape!)
+                  .inSeconds,
+          },
+        ),
       );
+      if (mounted) {
+        setState(() {
+          _erreurTechnique = erreur;
+          _erreur = _messageDemarrage(erreur);
+        });
+      }
+    } finally {
+      _surveillanceEtape?.cancel();
+      if (mounted) setState(() => _enCours = false);
     }
+  }
+
+  void _suivreEtape(String valeur) {
+    _surveillanceEtape?.cancel();
+    setState(() {
+      _etape = valeur;
+      _etapeLongue = false;
+    });
+    _debutEtape = DateTime.now();
+    unawaited(JournalDemarrage.ecrire(valeur));
+    _surveillanceEtape = Timer(const Duration(seconds: 25), () {
+      if (!mounted || !_enCours) return;
+      setState(() => _etapeLongue = true);
+      unawaited(JournalDemarrage.ecrire('etape_trop_longue', detail: valeur));
+    });
+  }
+
+  String _messageDemarrage(Object erreur) {
+    if (_etape.contains('session')) {
+      return 'La session enregistrée n’a pas pu être lue. Réessaie ou retourne à la connexion.';
+    }
+    if (DatabaseHelper.peutProposerReinitialisation(erreur)) {
+      return 'Les données locales ne peuvent pas être ouvertes. Réessaie ou reconstruis la base locale.';
+    }
+    return 'Le logiciel n’a pas pu préparer ses données locales. Réessaie; si le problème continue, transmets le rapport au développeur.';
+  }
+
+  Future<void> _reconstruireBaseLocale() async {
+    if (_enCours) return;
+    setState(() {
+      _enCours = true;
+      _erreur = null;
+    });
+    _suivreEtape('Reconstruction des données locales');
+    try {
+      await DatabaseHelper.reinitialiserBase();
+      await DatabaseHelper.obtenirBase();
+      final preferences = await SharedPreferences.getInstance().timeout(
+        const Duration(seconds: 10),
+      );
+      await preferences
+          .setBool('catalogue_initialise', false)
+          .timeout(const Duration(seconds: 10));
+      await _effacerSessionLocale(preferences);
+      DatabaseHelper.confirmerBaseReconstruite();
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => const ConnexionPage(
+            erreurInitiale:
+                'La base locale a été reconstruite. Connecte-toi pour recharger les données de ta boutique.',
+          ),
+        ),
+      );
+    } catch (erreur, pile) {
+      unawaited(
+        JournalErreurs.enregistrer(
+          type: 'reconstruction_base_locale',
+          service: _etape,
+          erreur: erreur,
+          stackTrace: pile,
+          contexte: {'etape_demarrage': _etape},
+        ),
+      );
+      if (mounted) {
+        setState(() {
+          _erreur =
+              'La base locale n’a pas pu être reconstruite. Réessaie ou contacte le développeur.';
+        });
+      }
+    } finally {
+      _surveillanceEtape?.cancel();
+      if (mounted) setState(() => _enCours = false);
+    }
+  }
+
+  Future<void> _effacerSessionLocale(SharedPreferences preferences) async {
+    final cles = preferences
+        .getKeys()
+        .where((cle) => cle.startsWith('auth_'))
+        .toList(growable: false);
+    for (final cle in cles) {
+      await preferences.remove(cle).timeout(const Duration(seconds: 10));
+    }
+  }
+
+  void _retourConnexion() {
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => const ConnexionPage()));
   }
 
   @override
   void dispose() {
+    _surveillanceEtape?.cancel();
     _authentificationRepository.fermer();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
+    return PagePreparation(
+      etape: _etape,
+      erreur: _erreur,
+      enCours: _enCours,
+      etapeLongue: _etapeLongue,
+      onReessayer: _verifierSession,
+      onRetourConnexion: _retourConnexion,
+      onReconstruireBase:
+          _erreurTechnique != null &&
+              DatabaseHelper.peutProposerReinitialisation(_erreurTechnique!)
+          ? _reconstruireBaseLocale
+          : null,
+    );
+  }
+}
+
+class PagePreparation extends StatelessWidget {
+  final String etape;
+  final String? erreur;
+  final bool enCours;
+  final bool etapeLongue;
+  final VoidCallback onReessayer;
+  final VoidCallback? onRetourConnexion;
+  final VoidCallback? onReconstruireBase;
+
+  const PagePreparation({
+    super.key,
+    required this.etape,
+    required this.erreur,
+    required this.enCours,
+    required this.etapeLongue,
+    required this.onReessayer,
+    this.onRetourConnexion,
+    this.onReconstruireBase,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final echoue = erreur != null;
+    return Scaffold(
       backgroundColor: Couleurs.fond,
-      body: Center(child: CircularProgressIndicator(color: Couleurs.primaire)),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Card(
+            margin: const EdgeInsets.all(28),
+            color: Couleurs.blanc,
+            elevation: 1,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(color: Couleurs.bordure),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.storefront_outlined,
+                    size: 42,
+                    color: Couleurs.primaire,
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'KirikouBF prépare votre espace',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                      color: Couleurs.texte,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (!echoue) ...[
+                    const CircularProgressIndicator(color: Couleurs.primaire),
+                    const SizedBox(height: 18),
+                    Text(etape, textAlign: TextAlign.center),
+                    if (etapeLongue) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Cette étape prend plus de temps que prévu. Les pages de travail resteront fermées tant que les données ne seront pas prêtes.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ] else ...[
+                    Text(erreur!, textAlign: TextAlign.center),
+                    const SizedBox(height: 20),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: 12,
+                      runSpacing: 10,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: enCours ? null : onReessayer,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Réessayer'),
+                        ),
+                        if (onReconstruireBase != null)
+                          OutlinedButton.icon(
+                            onPressed: enCours ? null : onReconstruireBase,
+                            icon: const Icon(Icons.restart_alt),
+                            label: const Text('Reconstruire la base locale'),
+                          ),
+                        if (onRetourConnexion != null)
+                          TextButton(
+                            onPressed: enCours ? null : onRetourConnexion,
+                            child: const Text('Retour à la connexion'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -168,11 +469,13 @@ class _DemarragePageState extends State<DemarragePage> {
 class ApplicationPage extends StatefulWidget {
   final bool premiereConnexion;
   final bool synchronisationInitialeFaite;
+  final bool sessionSauvegardee;
 
   const ApplicationPage({
     super.key,
     this.premiereConnexion = false,
     this.synchronisationInitialeFaite = false,
+    this.sessionSauvegardee = true,
   });
 
   @override
@@ -183,6 +486,12 @@ class _ApplicationPageState extends State<ApplicationPage> {
   int _indexActif = 0;
   bool _menuOuvert = true;
   bool _permissionsChargement = true;
+  bool _demarrageTermine = false;
+  bool _preparationEnCours = false;
+  bool _preparationLongue = false;
+  String _etapePreparation = 'Préparation du compte';
+  String? _erreurPreparation;
+  DateTime? _debutEtapePreparation;
   DesktopPermissions _permissions = const DesktopPermissions(<String, bool>{});
 
   // ============================================================
@@ -193,6 +502,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
   _synchronisationIncrementaleService;
 
   Timer? _timerSynchronisationIncrementale;
+  Timer? _surveillancePreparation;
   bool _synchronisationArrierePlanEnCours = false;
   StreamSubscription<void>? _sessionExpireeSubscription;
 
@@ -266,20 +576,10 @@ class _ApplicationPageState extends State<ApplicationPage> {
       );
     });
 
-    if (!widget.premiereConnexion && !widget.synchronisationInitialeFaite) {
-      _verifierSessionAuServeur();
-    }
-
-    unawaited(_chargerAutorisations());
-
     // Initialisation du service de synchronisation incrémentale.
     _synchronisationIncrementaleService = SynchronisationIncrementaleService();
-
-    // Première synchronisation après l'ouverture de l'application.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      if (widget.synchronisationInitialeFaite) return;
-      _demarrerSynchronisationArrierePlan();
+      if (mounted) unawaited(_preparerApplication());
     });
 
     // Synchronisation automatique toutes les 5 minutes.
@@ -292,10 +592,12 @@ class _ApplicationPageState extends State<ApplicationPage> {
     );
   }
 
-  Future<void> _chargerAutorisations() async {
+  Future<void> _chargerAutorisations({bool strict = false}) async {
     final service = DesktopPermissionsService();
     try {
-      final autorisations = await service.charger();
+      final autorisations = await service.charger().timeout(
+        const Duration(seconds: 25),
+      );
       if (!mounted) return;
       setState(() {
         _permissions = autorisations;
@@ -312,24 +614,206 @@ class _ApplicationPageState extends State<ApplicationPage> {
           _pages[_indexActif] = _creerPage(_indexActif);
         }
       });
-      if (!widget.synchronisationInitialeFaite &&
-          autorisations.peutSynchroniserCatalogue) {
-        unawaited(_demarrerSynchronisationArrierePlan());
-      }
     } catch (e, st) {
-      await JournalErreurs.enregistrer(
-        type: 'autorisations_desktop',
-        service: 'chargement des droits',
-        erreur: e,
-        stackTrace: st,
+      unawaited(
+        JournalErreurs.enregistrer(
+          type: 'autorisations_desktop',
+          service: 'chargement des droits',
+          erreur: e,
+          stackTrace: st,
+        ),
       );
       if (mounted) setState(() => _permissionsChargement = false);
+      if (strict) rethrow;
     } finally {
       await service.fermer();
     }
   }
 
+  Future<void> _preparerApplication() async {
+    if (_preparationEnCours || _demarrageTermine) return;
+    setState(() {
+      _preparationEnCours = true;
+      _erreurPreparation = null;
+    });
+    try {
+      if (!widget.premiereConnexion && !widget.synchronisationInitialeFaite) {
+        _marquerEtape('Vérification de la session');
+        await _verifierSessionAuServeur();
+      }
+
+      _marquerEtape('Chargement des autorisations');
+      await _chargerAutorisations(strict: true);
+      if (!mounted) return;
+
+      if (!_permissions.aUnAcces) {
+        _terminerPreparation();
+        return;
+      }
+
+      SharedPreferences? preferences;
+      var catalogueInitialise = false;
+      try {
+        preferences = await SharedPreferences.getInstance().timeout(
+          const Duration(seconds: 10),
+        );
+        catalogueInitialise = preferences.get('catalogue_initialise') == true;
+      } catch (erreur, pile) {
+        // La session reçue de Django reste exploitable en mémoire. Un cache
+        // local illisible doit seulement forcer le rechargement du catalogue.
+        await JournalErreurs.enregistrer(
+          type: 'stockage_local',
+          service: 'lecture du repère de catalogue',
+          erreur: erreur,
+          stackTrace: pile,
+        );
+      }
+      final chargementGlobal = widget.premiereConnexion || !catalogueInitialise;
+
+      if (chargementGlobal) {
+        _marquerEtape('Synchronisation complète des données de la boutique');
+        final synchronisation = SynchronisationConnexionService();
+        try {
+          await synchronisation.synchroniserApresConnexion();
+          await _marquerCatalogueInitialise(preferences);
+        } finally {
+          synchronisation.fermer();
+        }
+      } else {
+        _marquerEtape('Mise à jour des produits et des stocks');
+        try {
+          await _synchroniserIncrementalement();
+        } catch (erreur, pile) {
+          // Une ancienne fiche référencée par une commande peut empêcher
+          // SQLite de remplacer le catalogue. Dans ce cas, reprendre le
+          // parcours global déjà prévu : tenter les commandes, les signaler
+          // si Django les refuse, puis recharger le catalogue proprement.
+          if (!erreur.toString().contains('ligne(s) de commande')) rethrow;
+
+          await JournalErreurs.enregistrer(
+            type: 'recuperation_conflit_catalogue',
+            service: 'synchronisation incrémentale au démarrage',
+            erreur: erreur,
+            stackTrace: pile,
+            contexte: const {
+              'action': 'reprise globale avec traitement des commandes locales',
+            },
+          );
+          _marquerEtape('Réparation du catalogue et des commandes locales');
+          final synchronisation = SynchronisationConnexionService();
+          try {
+            await synchronisation.synchroniserApresConnexion();
+            await _marquerCatalogueInitialise(preferences);
+          } finally {
+            synchronisation.fermer();
+          }
+        }
+      }
+
+      if (!mounted) return;
+      unawaited(JournalDemarrage.ecrire('catalogue_pret'));
+      _terminerPreparation();
+    } catch (erreur, pile) {
+      unawaited(
+        JournalDemarrage.ecrire(
+          'echec_synchronisation_demarrage',
+          detail: '$_etapePreparation — ${erreur.runtimeType}: $erreur',
+        ),
+      );
+      unawaited(
+        JournalErreurs.enregistrer(
+          type: 'preparation_application',
+          service: _etapePreparation,
+          erreur: erreur,
+          stackTrace: pile,
+          contexte: {
+            'etape_demarrage': _etapePreparation,
+            'premiere_connexion': widget.premiereConnexion,
+            'version_base_sqlite': DatabaseHelper.versionBase,
+            'plateforme': 'Windows desktop',
+            'version_platforme': Platform.operatingSystemVersion,
+            'chemin_sqlite': DatabaseHelper.cheminBaseActif,
+            if (_debutEtapePreparation != null)
+              'duree_etape_secondes': DateTime.now()
+                  .difference(_debutEtapePreparation!)
+                  .inSeconds,
+          },
+        ),
+      );
+      if (mounted) {
+        setState(() {
+          _erreurPreparation =
+              'Les données de la boutique ne sont pas prêtes. Vérifie la connexion Internet puis réessaie. Les pages de travail resteront fermées jusque-là.';
+        });
+      }
+    } finally {
+      _surveillancePreparation?.cancel();
+      if (mounted) setState(() => _preparationEnCours = false);
+    }
+  }
+
+  void _marquerEtape(String valeur) {
+    _surveillancePreparation?.cancel();
+    if (mounted) {
+      setState(() {
+        _etapePreparation = valeur;
+        _preparationLongue = false;
+      });
+    }
+    _debutEtapePreparation = DateTime.now();
+    unawaited(JournalDemarrage.ecrire(valeur));
+    _surveillancePreparation = Timer(const Duration(seconds: 30), () {
+      if (!mounted || !_preparationEnCours) return;
+      setState(() => _preparationLongue = true);
+      unawaited(
+        JournalDemarrage.ecrire('etape_synchronisation_longue', detail: valeur),
+      );
+    });
+  }
+
+  void _terminerPreparation() {
+    if (!mounted) return;
+    setState(() {
+      _demarrageTermine = true;
+      _erreurPreparation = null;
+      _permissionsChargement = false;
+    });
+    if (!widget.sessionSauvegardee) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Connexion réussie. La session n’a pas pu être enregistrée sur cet ordinateur; '
+              'tu devras te reconnecter après la fermeture du logiciel.',
+            ),
+            duration: Duration(seconds: 8),
+          ),
+        );
+      });
+    }
+  }
+
+  Future<void> _marquerCatalogueInitialise(
+    SharedPreferences? preferences,
+  ) async {
+    if (preferences == null) return;
+    try {
+      await preferences
+          .setBool('catalogue_initialise', true)
+          .timeout(const Duration(seconds: 5));
+    } catch (erreur, pile) {
+      await JournalErreurs.enregistrer(
+        type: 'stockage_local',
+        service: 'enregistrement du repère de catalogue',
+        erreur: erreur,
+        stackTrace: pile,
+      );
+    }
+  }
+
   Future<void> _rafraichirDroitsEtSynchroniser() async {
+    if (!_demarrageTermine) return;
     await _chargerAutorisations();
     await _demarrerSynchronisationArrierePlan();
   }
@@ -346,36 +830,55 @@ class _ApplicationPageState extends State<ApplicationPage> {
 
   Future<void> _demarrerSynchronisationArrierePlan() async {
     if (_synchronisationArrierePlanEnCours ||
+        !_demarrageTermine ||
         _permissionsChargement ||
         !_permissions.peutSynchroniserCatalogue) {
       return;
     }
     _synchronisationArrierePlanEnCours = true;
     try {
-      final preferences = await SharedPreferences.getInstance();
-      final catalogueInitialise =
-          preferences.getBool('catalogue_initialise') ?? false;
-      if (!catalogueInitialise) {
-        final synchronisation = SynchronisationConnexionService();
-        try {
-          await synchronisation.synchroniserApresConnexion();
-          await preferences.setBool('catalogue_initialise', true);
-        } finally {
-          synchronisation.fermer();
-        }
-      } else {
-        await _synchroniserIncrementalement();
-      }
+      await _synchroniserIncrementalement();
     } catch (e, st) {
-      await JournalErreurs.enregistrer(
-        type: 'synchronisation',
-        service: 'initiale ou incrémentale en arrière-plan',
-        erreur: e,
-        stackTrace: st,
+      unawaited(
+        JournalErreurs.enregistrer(
+          type: 'synchronisation',
+          service: 'synchronisation incrémentale automatique',
+          erreur: e,
+          stackTrace: st,
+          contexte: {'etape': 'mise à jour automatique du catalogue'},
+        ),
       );
     } finally {
       _synchronisationArrierePlanEnCours = false;
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_demarrageTermine) {
+      return PagePreparation(
+        etape: _etapePreparation,
+        erreur: _erreurPreparation,
+        enCours: _preparationEnCours,
+        etapeLongue: _preparationLongue,
+        onReessayer: _preparerApplication,
+      );
+    }
+    return Scaffold(
+      backgroundColor: Couleurs.fond,
+      body: LayoutBuilder(
+        builder: (context, contraintes) {
+          final largeur = contraintes.maxWidth;
+          final petitEcran = largeur <= 768;
+
+          if (petitEcran) {
+            return _construireVersionMobile();
+          }
+
+          return _construireVersionDesktop();
+        },
+      ),
+    );
   }
 
   Future<void> _verifierSessionAuServeur() async {
@@ -383,11 +886,13 @@ class _ApplicationPageState extends State<ApplicationPage> {
     try {
       await client.get('/user/');
     } catch (e, st) {
-      await JournalErreurs.enregistrer(
-        type: 'api',
-        service: 'validation de session',
-        erreur: e,
-        stackTrace: st,
+      unawaited(
+        JournalErreurs.enregistrer(
+          type: 'api',
+          service: 'validation de session',
+          erreur: e,
+          stackTrace: st,
+        ),
       );
     } finally {
       client.fermer();
@@ -502,25 +1007,6 @@ class _ApplicationPageState extends State<ApplicationPage> {
     debugPrint('Stocks : ${resultat['stocks']}');
 
     return resultat;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Couleurs.fond,
-      body: LayoutBuilder(
-        builder: (context, contraintes) {
-          final largeur = contraintes.maxWidth;
-          final petitEcran = largeur <= 768;
-
-          if (petitEcran) {
-            return _construireVersionMobile();
-          }
-
-          return _construireVersionDesktop();
-        },
-      ),
-    );
   }
 
   // ============================================================
@@ -956,6 +1442,7 @@ class _ApplicationPageState extends State<ApplicationPage> {
   void dispose() {
     // Arrêter le timer automatique.
     _timerSynchronisationIncrementale?.cancel();
+    _surveillancePreparation?.cancel();
     _sessionExpireeSubscription?.cancel();
 
     // Fermer le client API de synchronisation incrémentale.

@@ -7,6 +7,32 @@
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  // SQLite ne permet pas deux instances indépendantes d'écrire sans risque
+  // dans la même base locale. Le mutex Windows bloque le second lancement.
+  HANDLE singleton_mutex = ::CreateMutexW(
+      nullptr, TRUE, L"Local\\KirikouBF.Desktop.Singleton");
+  if (singleton_mutex == nullptr) {
+    ::MessageBoxW(nullptr,
+                  L"KirikouBF n'a pas pu vérifier si une autre fenêtre est déjà ouverte.",
+                  L"KirikouBF", MB_OK | MB_ICONERROR);
+    return EXIT_FAILURE;
+  }
+  if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+    HWND existing_window =
+        ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"KirikouBF");
+    if (existing_window != nullptr) {
+      ::ShowWindow(existing_window, SW_RESTORE);
+      ::SetForegroundWindow(existing_window);
+      ::FlashWindow(existing_window, TRUE);
+    } else {
+      ::MessageBoxW(nullptr,
+                    L"KirikouBF est déjà en cours de démarrage. Attends la fin de sa préparation.",
+                    L"KirikouBF déjà ouvert", MB_OK | MB_ICONINFORMATION);
+    }
+    ::CloseHandle(singleton_mutex);
+    return EXIT_SUCCESS;
+  }
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -30,8 +56,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
 
-  // Titre vide : aucun nom ne sera affiché.
-  if (!window.Create(L"", origin, size)) {
+  if (!window.Create(L"KirikouBF", origin, size)) {
     return EXIT_FAILURE;
   }
 
@@ -45,6 +70,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   ::CoUninitialize();
+  ::ReleaseMutex(singleton_mutex);
+  ::CloseHandle(singleton_mutex);
 
   return EXIT_SUCCESS;
 }

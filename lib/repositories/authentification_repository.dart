@@ -304,7 +304,12 @@ class AuthentificationRepository {
     _debugLog('------------- SAUVEGARDE SESSION -------------');
 
     try {
-      await session.sauvegarder();
+      await session.sauvegarder().timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw TimeoutException(
+          'La sauvegarde de la session locale a dépassé le délai prévu.',
+        ),
+      );
       unawaited(RapportErreursService.transmettre());
     } catch (e, st) {
       await JournalErreurs.enregistrer(
@@ -313,12 +318,18 @@ class AuthentificationRepository {
         erreur: e,
         stackTrace: st,
       );
-      throw const AuthentificationException(
-        'Identifiants acceptés, mais la session locale n’a pas pu être enregistrée.',
+      _debugLog(
+        'La session reste active en mémoire pour cette ouverture; '
+        'elle devra être recréée à la prochaine connexion.',
       );
+      unawaited(RapportErreursService.transmettre());
     }
 
-    _debugLog('SESSION SAUVEGARDÉE AVEC SUCCÈS.');
+    _debugLog(
+      Session.derniereSauvegardeLocaleReussie
+          ? 'SESSION SAUVEGARDÉE AVEC SUCCÈS.'
+          : 'SESSION ACTIVE EN MÉMOIRE; SAUVEGARDE LOCALE ÉCHOUÉE.',
+    );
     _debugLog('----------------------------------------------');
 
     // ----------------------------------------------------------
@@ -426,7 +437,21 @@ class AuthentificationRepository {
       throw CommandesLocalesNonSynchroniseesException(commandesLocales);
     }
 
-    final preferences = await SharedPreferences.getInstance();
+    final sessionEnMemoireSeulement =
+        !Session.derniereSauvegardeLocaleReussie &&
+        Session.sessionEnMemoire != null;
+    late final SharedPreferences preferences;
+    try {
+      preferences = await SharedPreferences.getInstance().timeout(
+        const Duration(seconds: 5),
+      );
+    } catch (_) {
+      if (sessionEnMemoireSeulement) {
+        Session.effacerSessionEnMemoire();
+        return;
+      }
+      rethrow;
+    }
     final anciennesValeurs = <String, Object>{};
     for (final cle in preferences.getKeys().where(
       (cle) => cle.startsWith('auth_'),
@@ -440,6 +465,15 @@ class AuthentificationRepository {
         await preferences.remove(cle);
       }
     } catch (_) {
+      if (sessionEnMemoireSeulement) {
+        try {
+          await preferences.remove('auth_token');
+        } catch (_) {
+          // Le jeton n'est plus utilisé dans cette ouverture.
+        }
+        Session.effacerSessionEnMemoire();
+        return;
+      }
       // Si l'effacement de la session échoue à mi-chemin, tenter de restaurer
       // les valeurs afin de ne pas laisser un compte dans un état incomplet.
       for (final entree in anciennesValeurs.entries) {
@@ -462,6 +496,8 @@ class AuthentificationRepository {
       }
       rethrow;
     }
+
+    Session.effacerSessionEnMemoire();
 
     _debugLog('Session locale supprimée.');
     _debugLog('============================================================');

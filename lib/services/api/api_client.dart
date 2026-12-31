@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../models/session.dart';
 import '../session_expiree.dart';
 import '../journal_erreurs.dart';
 import 'dart:async';
@@ -48,15 +49,23 @@ class ApiClient {
   // ============================================================
 
   Future<String?> _obtenirToken() async {
-    final preferences = await SharedPreferences.getInstance();
-
-    final token = preferences.getString('auth_token');
-
-    if (token == null || token.isEmpty) {
+    final sessionEnMemoire = Session.sessionEnMemoire;
+    if (sessionEnMemoire != null && sessionEnMemoire.token.isNotEmpty) {
+      return sessionEnMemoire.token;
+    }
+    try {
+      final preferences = await SharedPreferences.getInstance().timeout(
+        const Duration(seconds: 5),
+      );
+      final value = preferences.get('auth_token');
+      final token = value is String ? value : null;
+      if (token == null || token.isEmpty) return null;
+      return token;
+    } catch (_) {
+      // Une préférence illisible ne doit pas empêcher l'écran de connexion
+      // d'envoyer une nouvelle authentification sans ancien jeton.
       return null;
     }
-
-    return token;
   }
 
   // ============================================================

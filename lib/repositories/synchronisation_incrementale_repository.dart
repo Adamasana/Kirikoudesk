@@ -236,6 +236,7 @@ class SynchronisationIncrementaleRepository {
     final db = await _db;
 
     var erreurs = 0;
+    final erreursDetaillees = <String>[];
     final sousProduitsEnErreur = <int>{};
     for (final element in sousProduits) {
       SousProduit? item;
@@ -245,15 +246,15 @@ class SynchronisationIncrementaleRepository {
         }
         item = SousProduit.fromMap(Map<String, dynamic>.from(element));
         await db.transaction((txn) async {
-          await _enregistrerSousProduitSansPerte(
-            txn: txn,
-            sousProduit: item!,
-            stocksRecus: stocks,
-          );
+          await _reconcilierSousProduitServeur(txn: txn, sousProduit: item!);
         });
       } catch (e, st) {
         erreurs++;
         if (item != null) sousProduitsEnErreur.add(item.id);
+        erreursDetaillees.add(
+          'Sous-produit ${item?.id ?? "inconnu"} '
+          '(${item?.numero ?? item?.identifiant ?? "code inconnu"}) : $e',
+        );
         await JournalErreurs.enregistrer(
           type: 'sqlite_sync',
           service: 'sous_produits',
@@ -267,28 +268,34 @@ class SynchronisationIncrementaleRepository {
       }
     }
     for (final element in stocks) {
+      Stock? item;
       try {
         if (element is! Map) {
           throw const FormatException('Format de stock invalide.');
         }
-        final item = Stock.fromMap(Map<String, dynamic>.from(element));
-        if (item.sousProduitId != null &&
-            sousProduitsEnErreur.contains(item.sousProduitId)) {
+        final stock = Stock.fromMap(Map<String, dynamic>.from(element));
+        item = stock;
+        if (stock.sousProduitId != null &&
+            sousProduitsEnErreur.contains(stock.sousProduitId)) {
           continue;
         }
         await db.transaction((txn) async {
           final updated = await txn.update(
             DatabaseTables.stock,
-            item.toMap(),
+            stock.toMap(),
             where: 'id = ?',
-            whereArgs: [item.id],
+            whereArgs: [stock.id],
           );
           if (updated == 0) {
-            await txn.insert(DatabaseTables.stock, item.toMap());
+            await txn.insert(DatabaseTables.stock, stock.toMap());
           }
         });
       } catch (e, st) {
         erreurs++;
+        erreursDetaillees.add(
+          'Stock ${item?.id ?? "inconnu"} '
+          '(sous-produit ${item?.sousProduitId ?? "inconnu"}) : $e',
+        );
         await JournalErreurs.enregistrer(
           type: 'sqlite_sync',
           service: 'stocks',
@@ -298,9 +305,14 @@ class SynchronisationIncrementaleRepository {
       }
     }
     if (erreurs > 0) {
+      final details = erreursDetaillees.take(5).join(' | ');
+      final suffixe = erreursDetaillees.length > 5
+          ? ' | et ${erreursDetaillees.length - 5} autre(s) erreur(s)'
+          : '';
       throw StateError(
         '$erreurs sous-produit(s) ou stock(s) n’ont pas été enregistrés. '
-        'Le curseur est conservé pour permettre une nouvelle tentative.',
+        'Le curseur est conservé pour permettre une nouvelle tentative. '
+        '$details$suffixe',
       );
     }
 
@@ -357,10 +369,9 @@ class SynchronisationIncrementaleRepository {
     });
   }
 
-  Future<void> _enregistrerSousProduitSansPerte({
+  Future<void> _reconcilierSousProduitServeur({
     required DatabaseExecutor txn,
     required SousProduit sousProduit,
-    required List<dynamic> stocksRecus,
   }) async {
     {
       final criteres = <String>['identifiant = ?'];
@@ -372,20 +383,13 @@ class SynchronisationIncrementaleRepository {
 
       final conflits = await txn.query(
         DatabaseTables.sousProduit,
-        columns: ['id'],
+        columns: ['id', 'identifiant', 'numero'],
         where: 'id != ? AND (${criteres.join(' OR ')})',
         whereArgs: arguments,
       );
 
-      if (conflits.length > 1) {
-        throw StateError(
-          'Le sous-produit ${sousProduit.id} correspond à plusieurs '
-          'identités locales; aucune ligne n’a été supprimée.',
-        );
-      }
-
-      if (conflits.isNotEmpty) {
-        final ancienId = (conflits.first['id'] as num).toInt();
+      for (final conflit in conflits) {
+        final ancienId = (conflit['id'] as num).toInt();
         final lignesCommande = await txn.rawQuery(
           'SELECT COUNT(*) AS total FROM ${DatabaseTables.shop} '
           'WHERE article_id = ?',
@@ -395,47 +399,19 @@ class SynchronisationIncrementaleRepository {
             .toInt();
         if (nombreLignesCommande > 0) {
           throw StateError(
-            'Le numéro du sous-produit ${sousProduit.id} est déjà utilisé '
-            'par l’article local $ancienId lié à '
-            '$nombreLignesCommande ligne(s) de commande; données préservées.',
+            'Le code ${sousProduit.numero ?? sousProduit.identifiant} du '
+            'sous-produit serveur ${sousProduit.id} est déjà utilisé par '
+            'le sous-produit local $ancienId '
+            '(${conflit['numero'] ?? conflit['identifiant']}) lié à '
+            '$nombreLignesCommande ligne(s) de commande. '
+            'Cette ancienne fiche est conservée pour protéger la commande.',
           );
         }
 
-        final stocksLocaux = await txn.query(
-          DatabaseTables.stock,
-          columns: ['point_de_vente_id', 'quantite'],
-          where: 'sous_produit_id = ?',
-          whereArgs: [ancienId],
-        );
-        final stocksServeur = <Map<String, int>>[];
-        for (final element in stocksRecus) {
-          if (element is! Map) continue;
-          final stock = Map<String, dynamic>.from(element);
-          if (_entier(stock['sous_produit_id']) != sousProduit.id) continue;
-          final pointVenteId = _entier(stock['point_de_vente_id']);
-          final quantite = _entier(stock['quantite']);
-          if (pointVenteId == null || quantite == null) {
-            throw const FormatException(
-              'Le stock reçu pour la réconciliation est invalide.',
-            );
-          }
-          stocksServeur.add({
-            'point_de_vente_id': pointVenteId,
-            'quantite': quantite,
-          });
-        }
-
-        if (!_stocksEgaux(stocksLocaux, stocksServeur)) {
-          throw StateError(
-            'Le numéro du sous-produit ${sousProduit.id} appartient à '
-            'l’article local $ancienId, mais ses stocks diffèrent de ceux '
-            'du serveur; données préservées pour réconciliation.',
-          );
-        }
-
-        // Aucun article de commande ne dépend de cette ancienne ligne et
-        // son stock est identique au serveur. La transaction remplace
-        // uniquement cette identité de catalogue et ses stocks référentiels.
+        // Cette ligne locale n'est liée à aucune commande. Le serveur est la
+        // source de vérité pour le catalogue et les stocks : retirer l'ancien
+        // stock puis l'identité obsolète permet d'importer la nouvelle fiche,
+        // même si les quantités locales ne correspondent plus.
         await txn.delete(
           DatabaseTables.stock,
           where: 'sous_produit_id = ?',
@@ -458,39 +434,5 @@ class SynchronisationIncrementaleRepository {
     if (updated == 0) {
       await txn.insert(DatabaseTables.sousProduit, sousProduit.toMap());
     }
-  }
-
-  bool _stocksEgaux(
-    List<Map<String, Object?>> locaux,
-    List<Map<String, int>> serveur,
-  ) {
-    final localParPoint = <int, int>{};
-    for (final stock in locaux) {
-      final pointId = _entier(stock['point_de_vente_id']);
-      final quantite = _entier(stock['quantite']);
-      if (pointId == null ||
-          quantite == null ||
-          localParPoint.containsKey(pointId)) {
-        return false;
-      }
-      localParPoint[pointId] = quantite;
-    }
-
-    final serveurParPoint = <int, int>{};
-    for (final stock in serveur) {
-      final pointId = stock['point_de_vente_id']!;
-      if (serveurParPoint.containsKey(pointId)) return false;
-      serveurParPoint[pointId] = stock['quantite']!;
-    }
-    return localParPoint.length == serveurParPoint.length &&
-        localParPoint.entries.every(
-          (entry) => serveurParPoint[entry.key] == entry.value,
-        );
-  }
-
-  int? _entier(dynamic valeur) {
-    if (valeur is int) return valeur;
-    if (valeur is num) return valeur.toInt();
-    return int.tryParse(valeur?.toString() ?? '');
   }
 }

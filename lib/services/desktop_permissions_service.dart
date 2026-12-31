@@ -11,12 +11,21 @@ class DesktopPermissionsService {
 
   DesktopPermissionsService({ApiClient? api}) : _api = api ?? ApiClient();
 
-  Future<DesktopPermissions> charger({bool utiliserCacheHorsLigne = true}) async {
+  Future<DesktopPermissions> charger({
+    bool utiliserCacheHorsLigne = true,
+  }) async {
     try {
       final resultat = await _api.get('/desktop-permissions/');
       final permissions = DesktopPermissions.fromJson(resultat);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_cleCache, jsonEncode(permissions.toJson()));
+      try {
+        final prefs = await SharedPreferences.getInstance().timeout(
+          const Duration(seconds: 5),
+        );
+        await prefs.setString(_cleCache, jsonEncode(permissions.toJson()));
+      } catch (_) {
+        // L'autorisation reçue de Django reste utilisable même si son cache
+        // local ne peut pas être écrit sur ce poste.
+      }
       return permissions;
     } on ApiException catch (e) {
       if (e.statusCode == 401 || e.statusCode == 403) {
@@ -26,7 +35,7 @@ class DesktopPermissionsService {
     } catch (_) {
       if (!utiliserCacheHorsLigne) rethrow;
     }
-    {
+    try {
       final prefs = await SharedPreferences.getInstance();
       final donnees = prefs.getString(_cleCache);
       if (donnees == null) {
@@ -39,6 +48,8 @@ class DesktopPermissionsService {
       } catch (_) {
         return DesktopPermissions.fromJson(const <String, dynamic>{});
       }
+    } catch (_) {
+      return DesktopPermissions.fromJson(const <String, dynamic>{});
     }
   }
 

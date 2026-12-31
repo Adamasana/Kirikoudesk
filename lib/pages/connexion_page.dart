@@ -5,6 +5,7 @@ import '../services/api/api_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../main.dart';
+import '../models/session.dart';
 import '../repositories/authentification_repository.dart';
 import '../services/journal_erreurs.dart';
 import '../services/mise_a_jour/mise_a_jour_service.dart';
@@ -203,10 +204,13 @@ class _ConnexionPageState extends State<ConnexionPage>
         email: _emailController.text.trim(),
         motDePasse: _motDePasseController.text,
       );
+      final sessionSauvegardee = Session.derniereSauvegardeLocaleReussie;
 
       try {
         final preferences = await SharedPreferences.getInstance();
-        await preferences.setBool('catalogue_initialise', false);
+        await preferences
+            .setBool('catalogue_initialise', false)
+            .timeout(const Duration(seconds: 5));
       } catch (e, st) {
         await JournalErreurs.enregistrer(
           type: 'synchronisation_connexion',
@@ -226,9 +230,10 @@ class _ConnexionPageState extends State<ConnexionPage>
 
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => const ApplicationPage(
+          builder: (_) => ApplicationPage(
             premiereConnexion: true,
             synchronisationInitialeFaite: false,
+            sessionSauvegardee: sessionSauvegardee,
           ),
         ),
       );
@@ -238,6 +243,7 @@ class _ConnexionPageState extends State<ConnexionPage>
         service: 'connexion',
         erreur: e,
         stackTrace: st,
+        contexte: {'email_tente': _emailController.text.trim()},
       );
       if (!mounted) {
         return;
@@ -253,6 +259,7 @@ class _ConnexionPageState extends State<ConnexionPage>
         service: 'connexion et synchronisation initiale',
         erreur: e,
         stackTrace: st,
+        contexte: {'email_tente': _emailController.text.trim()},
       );
       if (!mounted) {
         return;
@@ -268,6 +275,7 @@ class _ConnexionPageState extends State<ConnexionPage>
         service: 'initialisation avant ouverture',
         erreur: e,
         stackTrace: st,
+        contexte: {'email_tente': _emailController.text.trim()},
       );
       if (!mounted) {
         return;

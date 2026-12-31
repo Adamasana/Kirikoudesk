@@ -77,14 +77,18 @@ class SynchronisationConnexionService {
             '${compte['produits']} produits, '
             '${compte['sous_produits']} sous-produits et '
             '${compte['stocks']} stocks.';
-        await _envoyerResume(message);
         return message;
       } catch (erreur, pile) {
         await JournalErreurs.enregistrer(
           type: 'catalogue_initial',
-          service: 'premier essai catalogue; lancement du secours',
+          service: 'chargement initial du catalogue; lancement du secours',
           erreur: erreur,
           stackTrace: pile,
+          contexte: const {
+            'etape':
+                'points de vente, équipes, produits, sous-produits et stocks',
+            'strategie': 'premier chargement avant la récupération de secours',
+          },
         );
       }
 
@@ -130,7 +134,6 @@ class SynchronisationConnexionService {
             '${compte['produits']} produits, '
             '${compte['sous_produits']} sous-produits, '
             '${compte['stocks']} stocks.';
-        await _envoyerResume(resume);
         return resume;
       } catch (erreur, pile) {
         await JournalErreurs.enregistrer(
@@ -139,31 +142,14 @@ class SynchronisationConnexionService {
           erreur: erreur,
           stackTrace: pile,
         );
-        unawaited(
-          RapportErreursService.ajouter({
-            'date_utc': DateTime.now().toUtc().toIso8601String(),
-            'type': 'synchronisation_refusee',
-            'service': 'catalogue après connexion',
-            'message': erreur.toString(),
-            'pile': pile.toString(),
-          }),
-        );
         throw SynchronisationConnexionException(
           'Les commandes ont été traitées, mais le catalogue n’a pas pu être rechargé : $erreur',
           cause: erreur,
         );
       }
-    } on SynchronisationConnexionException catch (erreur) {
-      unawaited(
-        _envoyerResume(
-          'Synchronisation de connexion interrompue : ${erreur.message}',
-        ),
-      );
+    } on SynchronisationConnexionException {
       rethrow;
-    } catch (erreur) {
-      unawaited(
-        _envoyerResume('Synchronisation de connexion refusée : $erreur'),
-      );
+    } catch (_) {
       rethrow;
     } finally {
       _enCours = false;
@@ -281,16 +267,6 @@ class SynchronisationConnexionService {
     }
     if (courant.isNotEmpty) resultats.add(courant);
     return resultats;
-  }
-
-  Future<void> _envoyerResume(String resume) async {
-    await RapportErreursService.ajouter({
-      'date_utc': DateTime.now().toUtc().toIso8601String(),
-      'type': 'synchronisation_connexion',
-      'service': 'catalogue',
-      'message': resume,
-      'pile': '',
-    });
   }
 
   int? _toInt(dynamic value) {
